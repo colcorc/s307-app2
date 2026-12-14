@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% block title %}{{ case.title }}{% endblock %}
+{% block content %}
+  <p class="muted"><a href="{{ url_for('court.index') }}">← All cases</a></p>
+  <h1>{{ case.title }}</h1>
+  <p class="muted">Window {{ case.window_start.strftime('%b %d, %Y') }}{% if case.window_end != case.window_start %} – {{ case.window_end.strftime('%b %d, %Y') }}{% endif %}
+    · severity ≥ {{ case.min_severity }} · status {{ case.status }}</p>
+
+  {% set ruling = latest.ruling if latest else live_ruling %}
+  <div class="verdict-banner {{ ruling|ruling_class }}">
+    <div class="label">{% if latest %}Ruling of {{ latest.ruled_at|utc }}{% else %}Live ruling (not yet saved){% endif %}</div>
+    <div class="ruling">{{ ruling or 'No ruling' }}</div>
+    <div class="why">
+      {% if results %}
+        {{ results.n_rows }} outages · {{ results.n_orgs }} organizations · {{ results.n_independent }} independent
+        {% if results.relatedness_index is not none %}· Relatedness Index {{ "%.1f"|format(results.relatedness_index) }}/100{% endif %}
+      {% endif %}
+    </div>
+  </div>
+
+  {% if stale %}
+    <div class="callout warn"><b>Data changed since the last ruling.</b> The live evidence now says
+      <span class="ruling-tag {{ live_ruling|ruling_class }}">{{ live_ruling }}</span>.
+      <form method="post" action="{{ url_for('court.retry', row_id=case.case_id) }}" class="inline" style="display:inline">
+        <button type="submit" class="small">Re-try the case</button></form></div>
+  {% endif %}
+
+  <div class="card">
+    <div class="card-head">
+      <h2>The judge's explanation</h2>
+      <form method="post" action="{{ url_for('court.retry', row_id=case.case_id) }}" class="inline">
+        <button type="submit">Re-try the case</button>
+      </form>
+    </div>
+    {% if latest and latest.explanation %}
+      <div class="ai-text"><span class="who">{{ latest.generated_by }}{% if latest.generated_by == 'LLM' %} · {{ AI_MODEL }}{% endif %}</span>
+        {{ latest.explanation }}</div>
+    {% else %}
+      <p class="muted">No saved explanation yet. Press <b>Re-try the case</b> to rule and write one.</p>
+    {% endif %}
+  </div>
+
+  {% if results %}
+  {% set t = results.timing %}{% set v = results.vendor %}{% set g = results.trigger %}{% set f = results.fingerprint %}
+  <div class="evidence-grid">
+    <div class="evidence-card {{ 'sig' if t.significant }}">
+      <div class="test-name">Timing</div>
+      <div><span class="pval big {{ t.p|pclass }}">{{ t.p|pval }}</span>
+        {% if t.p is not none and t.p < 0.5 %}<span class="muted"> · {{ t.p|one_in }}</span>{% endif %}</div>
+      <div class="reading">{{ t.reading }}</div>
+      <div class="muted" style="font-size:0.84rem">Independent only: <span class="pval {{ t.p_independent|pclass }}">{{ t.p_independent|pval }}</span></div>
+      <div class="chart-box"><canvas id="c-timing"></canvas></div>
+      <a class="show-math" href="{{ url_for('methods.index', case=case.case_id) }}#timing">Show the math →</a>
+    </div>
+    <div class="evidence-card {{ 'sig' if v.significant }}">
+      <div class="test-name">Shared vendor</div>
+      <div><span class="pval big {{ v.p|pclass }}">{{ v.p|pval }}</span>
+        {% if v.top_vendor %}<span class="muted"> · {{ v.top_vendor.name }} {{ v.top_vendor.k }}/{{ results.n_orgs }}</span>{% endif %}</div>
+      <div class="reading">{{ v.reading }}</div>
+      <div class="chart-box"><canvas id="c-vendor"></canvas></div>
+      <a class="show-math" href="{{ url_for('methods.index', case=case.case_id) }}#vendor">Show the math →</a>
+    </div>
+    <div class="evidence-card {{ 'sig' if g.significant }}">
+      <div class="test-name">Trigger (change before outage)</div>
+      <div><span class="pval big {{ g.p|pclass }}">{{ g.p|pval }}</span>
+        {% if results.top_cve_code %}<span class="muted"> · {{ results.top_cve_code }}</span>{% endif %}</div>
+      <div class="reading">{{ g.reading }}</div>
+      <div class="chart-box"><canvas id="c-trigger"></canvas></div>
+      <a class="show-math" href="{{ url_for('methods.index', case=case.case_id) }}#trigger">Show the math →</a>
+    </div>
+    <div class="evidence-card {{ 'sig' if f.significant }}">
+      <div class="test-name">Fingerprint</div>
+      <div><span class="pval big {{ f.p|pclass }}">{{ f.p|pval }}</span>
+        {% if f.relatedness_index is not none %}<span class="muted"> · Relatedness {{ "%.1f"|format(f.relatedness_index) }}/100</span>{% endif %}</div>
+      <div class="reading">{{ f.reading }}</div>
+      {% if f.null %}<div class="chart-box"><canvas id="c-fp"></canvas></div>{% endif %}
+      <a class="show-math" href="{{ url_for('methods.index', case=case.case_id) }}#fingerprint">Show the math →</a>
+    </div>
+  </div>
+
+  <div class="grid grid-2">
+    <div class="card">
+      <h2>Combined evidence</h2>
+      <p>Fisher combined p (timing, vendor, trigger):
+        <span class="pval big {{ results.fisher.p|pclass }}">{{ results.fisher.p|pval }}</span>
+        <a href="{{ url_for('methods.index', case=case.case_id) }}#fisher">math →</a></p>
+      <p class="muted">Significant tests at α = {{ results.verdict.alpha }}, ranked by p:</p>
+      {% if results.verdict.significant %}
+        <ol>{% for s in results.verdict.significant %}<li>{{ s.test }}: <span class="pval {{ s.p|pclass }}">{{ s.p|pval }}</span></li>{% endfor %}</ol>
+      {% else %}<p class="muted">None.</p>{% endif %}
+    </div>
+    <div class="card {{ 'callout warn' if live_ruling == 'Unexplained Cluster' }}">
+      <h2>{% if live_ruling == 'Unexplained Cluster' %}What data to collect next{% else %}Data that would sharpen this ruling{% endif %}</h2>
+      {% if results.collect_next %}
+        <ul class="{{ '' if live_ruling == 'Unexplained Cluster' else 'muted' }}" style="{{ '' if live_ruling == 'Unexplained Cluster' else 'font-size:0.88rem' }}">
+          {% for n in results.collect_next %}<li>{{ n }}</li>{% endfor %}</ul>
+      {% else %}<p class="muted">Nothing outstanding.</p>{% endif %}
+    </div>
+  </div>
+
+  <div class="card table-wrap">
+    <h2>Outages on trial ({{ rows|length }})</h2>
+    <table>
+      <thead><tr><th>Organization</th><th>Sector</th><th>Start</th><th class="num">Sev</th><th>Cause</th>
+        <th>Cascade of</th><th>Change in 72h</th><th class="num">Impact</th><th></th><th>Source</th></tr></thead>
+      <tbody>
+      {% for o in rows %}
+        <tr>
+          <td>{{ o.org_name }}</td><td>{{ o.sector }}</td>
+          <td class="nowrap">{{ o.start_et|et }}</td>
+          <td class="num">{{ o.severity }}</td>
+          <td>{{ o.cause_category }}</td>
+          <td>{% if o.cascade_of_outage_id %}<span class="badge red">#{{ o.cascade_of_outage_id }}</span>{% else %}<span class="muted">–</span>{% endif %}</td>
+          <td>{% if o.preceded_by_change %}<span class="badge amber">{{ o.preceding_change_type }}{% if o.change_lag_hours is not none %} · {{ "%.0f"|format(o.change_lag_hours|float) }}h before{% endif %}</span>{% else %}<span class="muted">no</span>{% endif %}</td>
+          <td class="num mono">{{ "%.2f"|format(o.impact_score|float) if o.impact_score is not none else '–' }}</td>
+          <td>{% if o.is_ongoing %}<span class="badge green">ongoing</span>{% endif %}
+              {% if o.source_type == 'Illustrative' %}<span class="badge illustrative">Illustrative</span>{% endif %}</td>
+          <td>{% if o.source_url %}<a href="{{ o.source_url }}" target="_blank" rel="noopener">source</a>{% else %}<span class="muted">–</span>{% endif %}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="10" class="muted">No outages meet the severity floor.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <div class="callout">This case has no outages on trial.</div>
+  {% endif %}
+
+  <div class="card table-wrap">
+    <h2>Verdict history</h2>
+    <table>
+      <thead><tr><th>Ruled at</th><th>Ruling</th><th class="num">p timing</th><th class="num">p vendor</th><th class="num">p trigger</th>
+        <th class="num">Relatedness</th><th>By</th></tr></thead>
+      <tbody>
+      {% for h in history %}
+        <tr>
+          <td class="nowrap">{{ h.ruled_at|utc }}</td>
+          <td><span class="ruling-tag {{ h.ruling|ruling_class }}">{{ h.ruling }}</span></td>
+          <td class="num"><span class="pval {{ h.p_timing|pclass }}">{{ h.p_timing|pval }}</span></td>
+          <td class="num"><span class="pval {{ h.p_shared_vendor|pclass }}">{{ h.p_shared_vendor|pval }}</span>{% if h.top_vendor_name %}<div class="muted" style="font-size:0.8rem">{{ h.top_vendor_name }}</div>{% endif %}</td>
+          <td class="num"><span class="pval {{ h.p_trigger|pclass }}">{{ h.p_trigger|pval }}</span>{% if h.top_cve_code %}<div class="muted" style="font-size:0.8rem">{{ h.top_cve_code }}</div>{% endif %}</td>
+          <td class="num mono">{{ "%.0f"|format(h.relatedness_index|float) if h.relatedness_index is not none else '–' }}</td>
+          <td>{{ h.generated_by }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7" class="muted">Not yet ruled.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endblock %}
+
+{% block scripts %}
+{% if results %}
+<script>
+(function () {
+  if (!window.Chart) return;
+  const D = {{ charts|tojson }};
+  Chart.defaults.color = '#8d9bb8';
+  Chart.defaults.borderColor = '#24324f';
+  const AMBER = '#f5a524', BLUE = '#60a5fa', MUTED = '#64748b';
+  const base = {maintainAspectRatio: false, animation: false, plugins: {legend: {display: false}}};
+  const el = id => document.getElementById(id);
+
+  new Chart(el('c-timing'), {type: 'bar', options: {...base,
+    plugins: {legend: {display: true, labels: {boxWidth: 10}}}},
+    data: {labels: ['All on trial', 'Independent'], datasets: [
+      {label: 'Observed k', data: [D.timing.k_all, D.timing.k_ind], backgroundColor: AMBER},
+      {label: 'Expected λ', data: [D.timing.lam_all, D.timing.lam_ind], backgroundColor: MUTED}]}});
+
+  new Chart(el('c-vendor'), {type: 'bar', options: {...base, indexAxis: 'y', scales: {y: {ticks: {autoSkip: false, font: {size: 10}}}},
+    plugins: {legend: {display: true, labels: {boxWidth: 10}}}},
+    data: {labels: D.vendor.labels, datasets: [
+      {label: 'Observed k', data: D.vendor.k, backgroundColor: AMBER},
+      {label: 'Expected n·share', data: D.vendor.expected, backgroundColor: MUTED}]}});
+
+  new Chart(el('c-trigger'), {type: 'bar', options: {...base,
+    plugins: {legend: {display: true, labels: {boxWidth: 10}}}},
+    data: {labels: ['Preceded by a change'], datasets: [
+      {label: 'Observed m of ' + D.trigger.n, data: [D.trigger.m], backgroundColor: AMBER},
+      {label: 'Expected n·r', data: [D.trigger.expected], backgroundColor: MUTED}]}});
+
+  const fp = D.fp;
+  if (fp.null && el('c-fp')) {
+    const e = fp.null.edges, c = fp.null.counts;
+    const labels = c.map((_, i) => ((e[i] + e[i + 1]) / 2).toFixed(2));
+    const hit = c.map((_, i) => fp.cohesion >= e[i] && (fp.cohesion < e[i + 1] || i === c.length - 1));
+    new Chart(el('c-fp'), {type: 'bar', options: {...base, scales: {x: {ticks: {maxTicksLimit: 6}}},
+      plugins: {legend: {display: false}, tooltip: {callbacks: {title: i => 'cohesion ≈ ' + i[0].label}}}},
+      data: {labels, datasets: [{data: c, backgroundColor: hit.map(h => h ? AMBER : MUTED)}]}});
+  }
+})();
+</script>
+{% endif %}
+{% endblock %}

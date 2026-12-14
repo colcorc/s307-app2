@@ -93,12 +93,29 @@ if not problems:
             for t in tables:
                 cur.execute(f'SELECT COUNT(*) FROM "{t}";')
                 print(f"        table {t}: {cur.fetchone()[0]} rows")
-            if "items" not in tables:
-                problems.append("The items table is missing. Run schema.sql then seed.sql in Supabase.")
+            from tables import TABLES
+            missing = [t for t in TABLES if t not in tables]
+            if missing:
+                problems.append(f"tables.py lists tables the database doesn't have: {', '.join(missing)}. "
+                                "Run schema.sql then seed.sql in Supabase.")
+            cur.execute("SELECT COUNT(*) FROM information_schema.views WHERE table_schema = 'public' "
+                        "AND table_name IN ('v_outage_enriched', 'v_independent_outages', 'v_shared_upstream');")
+            n_views = cur.fetchone()[0]
+            if n_views == 3:
+                ok("3 analytics views present")
+            else:
+                problems.append(f"Only {n_views} of the 3 views exist. Run schema.sql again.")
     except Exception as e:
         msg = str(e).replace(url, "<DATABASE_URL>")
         problems.append(f"Could not connect: {msg.strip()[:300]}\n"
                         "        If Supabase paused your project, open the dashboard and click Resume.")
+
+# --- Optional settings ----------------------------------------------------
+print("Checking optional settings")
+for key, what in (("OPENAI_API_KEY", "AI clerk and verdict explanations (else: offline templates)"),
+                  ("NVD_API_KEY", "higher NVD rate limit on /sync"),
+                  ("CLOUDFLARE_API_TOKEN", "Cloudflare Radar on /sync")):
+    print(f"  {'OK  ' if os.environ.get(key, '').strip() else 'skip'}  {key}: {what}")
 
 # --- Result --------------------------------------------------------------
 print()

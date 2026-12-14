@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Add Outage{% endblock %}
+{% block content %}
+  <h1>Add an outage</h1>
+  <p class="lead">The watchdog has no internal reports, only public statements. Fighting fire with fire: the
+    <b>AI clerk</b> turns a pasted statement into structured data for you to review.</p>
+
+  {% if saved %}
+    <div class="callout"><b>Outage #{{ saved.outage_id }} ({{ saved.org_name }}) saved.</b>
+      {% if open_cases %}
+        <form method="post" action="{{ url_for('intake.index') }}" class="inline" style="margin-top:0.5rem">
+          <input type="hidden" name="action" value="addcase">
+          <input type="hidden" name="outage_id" value="{{ saved.outage_id }}">
+          <label>Add to case
+            <select name="case_id">{% for c in open_cases %}<option value="{{ c.case_id }}">#{{ c.case_id }} · {{ c.title }}</option>{% endfor %}</select></label>
+          <button type="submit" class="small">Add to case</button>
+        </form>
+      {% else %}<span class="muted">No Open cases to add it to. <a href="{{ url_for('court.index') }}">Create one</a>.</span>{% endif %}
+    </div>
+  {% endif %}
+
+  <div class="card">
+    <h2>AI clerk</h2>
+    <p class="muted">Paste an official statement or news paragraph. {% if AI_ON %}The LLM reads it.{% else %}No OPENAI_API_KEY: offline keyword rules read it.{% endif %}</p>
+    <form method="post" action="{{ url_for('intake.index') }}">
+      <input type="hidden" name="action" value="clerk">
+      <textarea name="clerk_text" id="clerk_text" rows="5" style="width:100%">{{ clerk_text }}</textarea>
+      <p>{% for ex in examples %}<button type="button" class="secondary small example-btn" data-text="{{ ex.text }}">{{ ex.label }}</button> {% endfor %}
+        <button type="submit">Read with the clerk</button></p>
+    </form>
+    {% if clerk %}
+      <div class="callout">
+        <b>The clerk found</b> <span class="badge {{ 'green' if clerk_by == 'LLM' else 'amber' }}">{{ clerk_by }}</span>
+        <ul class="list-plain">
+          <li>Summary: {{ clerk.summary }}</li>
+          <li>Organization: {{ clerk.org_name or 'not matched' }} · cause {{ clerk.cause_category }} · cyberattack confirmed: {{ 'yes' if clerk.cyber_confirmed else 'no' }}</li>
+          <li>Change type: {{ clerk.change_type or 'none mentioned' }} · vendors: {{ clerk.vendors|join(', ') or 'none' }} · CVEs: {{ clerk.cves|join(', ') or 'none' }}</li>
+        </ul>
+        <span class="muted">Fields below are pre-filled. Review before saving.</span>
+      </div>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h2>Outage details</h2>
+    <form method="post" action="{{ url_for('intake.index') }}" class="narrow">
+      <input type="hidden" name="action" value="save">
+      <input type="hidden" name="clerk_text" value="{{ clerk_text }}">
+      <label>Organization
+        <select name="org_id" required><option value="">Choose…</option>
+          {% for o in orgs %}<option value="{{ o.org_id }}" {{ 'selected' if form.org_id|string == o.org_id|string }}>{{ o.name }}</option>{% endfor %}</select></label>
+      <label>Start (YYYY-MM-DD HH:MM-05) <input type="text" name="start_ts" value="{{ form.start_ts }}" required></label>
+      <label>End (optional; blank = ongoing) <input type="text" name="end_ts" value="{{ form.end_ts }}"></label>
+      <label>People affected <input type="number" min="0" name="people_affected" value="{{ form.people_affected }}"></label>
+      <label>Severity (1 to 5)
+        <select name="severity">{% for s in range(1, 6) %}<option value="{{ s }}" {{ 'selected' if form.severity|string == s|string }}>{{ s }}</option>{% endfor %}</select></label>
+      <label>Cause
+        <select name="cause_category">{% for c in causes %}<option {{ 'selected' if form.cause_category == c }}>{{ c }}</option>{% endfor %}</select></label>
+      <label class="check"><input type="checkbox" name="cyber_confirmed" {{ 'checked' if form.cyber_confirmed }}> Cyberattack confirmed</label>
+      <label>Cascade of (optional)
+        <select name="cascade_of_outage_id"><option value="">None (independent)</option>
+          {% for c in cascades %}<option value="{{ c.outage_id }}" {{ 'selected' if form.cascade_of_outage_id|string == c.outage_id|string }}>#{{ c.outage_id }} · {{ c.name }} · {{ c.start_et|et }}</option>{% endfor %}</select></label>
+      <label>Official statement <textarea name="official_statement" rows="4">{{ form.official_statement }}</textarea></label>
+      <label>Source URL <input type="text" name="source_url" value="{{ form.source_url }}"></label>
+      <label>Source type
+        <select name="source_type">{% for s in source_types %}<option {{ 'selected' if form.source_type == s }}>{{ s }}</option>{% endfor %}</select></label>
+
+      <fieldset style="border:1px solid var(--line);border-radius:8px;padding:0.6rem 0.9rem;margin:0.8rem 0">
+        <legend class="muted">Optional: also log the change that preceded it (saved as Illustrative)</legend>
+        <label class="check"><input type="checkbox" name="log_change" {{ 'checked' if form.log_change }}> Also log a change event</label>
+        <label>Change type
+          <select name="change_type">{% for c in change_types %}<option {{ 'selected' if form.change_type == c }}>{{ c }}</option>{% endfor %}</select></label>
+        <label>Change time (blank = 12 hours before the start) <input type="text" name="change_ts" value="{{ form.change_ts }}"></label>
+        <label>CVE code (linked if it exists) <input type="text" name="cve_code" value="{{ form.cve_code }}" placeholder="CVE-2026-48817"></label>
+      </fieldset>
+
+      {% if open_cases %}
+      <label>Add straight to a case (optional)
+        <select name="add_to_case"><option value="">Not now</option>
+          {% for c in open_cases %}<option value="{{ c.case_id }}">#{{ c.case_id }} · {{ c.title }}</option>{% endfor %}</select></label>
+      {% endif %}
+      <button type="submit">Save outage</button>
+    </form>
+  </div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll('.example-btn').forEach(b => b.addEventListener('click', () => {
+  document.getElementById('clerk_text').value = b.dataset.text;
+}));
+</script>
+{% endblock %}

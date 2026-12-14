@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Reports{% endblock %}
+{% macro table(cols, rows, hl=[]) %}
+  {% if rows %}
+  <div class="table-wrap" {% if rows|length > 14 %}style="max-height:420px;overflow-y:auto"{% endif %}><table>
+    <thead><tr>{% for c in cols %}<th>{{ c|replace('_', ' ') }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for r in rows %}
+      <tr {% if hl and hl[loop.index0] %}style="background:var(--amber-dim);font-weight:650"{% endif %}>
+        {% for v in r %}<td {% if not loop.first %}class="mono"{% endif %}>{{ v }}</td>{% endfor %}</tr>
+    {% endfor %}</tbody></table></div>
+  {% else %}<p class="muted">No rows.</p>{% endif %}
+{% endmacro %}
+{% block content %}
+  <h1>Reports</h1>
+  <p class="pitch">Analytical SQL on the outage database. Each card shows the question the watchdog is asking,
+    the result, and the exact query (CTEs, window functions, a recursive view, GROUP BY / HAVING, CASE).</p>
+
+  {% for c in cards %}
+  <div class="card" id="{{ c.id }}">
+    <div class="card-head"><h2>{{ c.title }}</h2></div>
+    <p class="caption">{{ c.caption }}</p>
+    {% if c.error %}
+      <div class="callout warn"><b>Query error.</b> {{ c.error }}</div>
+    {% else %}
+      {% if c.chart %}<div class="chart-box {{ 'tall' if c.chart.horizontal else 'short' }}"><canvas id="ch-{{ c.id }}"></canvas></div>{% endif %}
+      {{ table(c.cols, c.rows, c.hl) }}
+      {% if c.extra %}
+        <h3 style="margin-top:1rem">{{ c.extra.title }}</h3>
+        {{ table(c.extra.cols, c.extra.rows) }}
+        <details><summary>SQL (window counts)</summary><pre>{{ c.extra.sql }}</pre></details>
+      {% endif %}
+    {% endif %}
+    <details><summary>SQL</summary><pre>{{ c.sql }}</pre></details>
+  </div>
+  {% endfor %}
+
+  <div class="card" id="scenario">
+    <div class="card-head"><h2>7. What-if: a vendor fails</h2></div>
+    <p class="caption">Which Nov 2026 outages could a single vendor's failure explain, directly or through its own suppliers?</p>
+    <form method="get" action="{{ url_for('reports.index') }}#scenario" class="inline" style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap">
+      <label for="vendor">Vendor</label>
+      <select name="vendor" id="vendor">
+        <option value="">choose...</option>
+        {% for v in vendors %}<option value="{{ v.vendor_id }}" {% if scenario.vendor == v.vendor_id %}selected{% endif %}>{{ v.name }}</option>{% endfor %}
+      </select>
+      <label for="min_sev">Min severity</label>
+      <select name="min_sev" id="min_sev">{% for s in range(1, 6) %}<option value="{{ s }}" {% if scenario.min_sev == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select>
+      <button type="submit" class="small">Run</button>
+    </form>
+    {% if scenario.error %}<div class="callout warn">{{ scenario.error }}</div>
+    {% elif scenario.vendor %}
+      <p><b>{{ scenario.rows|length }}</b> Nov 2026 outage row(s) at severity {{ scenario.min_sev }}+ depend on {{ scenario.vendor_name or 'this vendor' }}.</p>
+      {{ table(scenario.cols, scenario.rows) }}
+    {% endif %}
+    <details><summary>SQL</summary><pre>{{ scenario.sql }}</pre></details>
+  </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const CHARTS = {{ cards|selectattr('chart')|map(attribute='chart')|list|tojson }};
+  const IDS = {{ cards|selectattr('chart')|map(attribute='id')|list|tojson }};
+  CHARTS.forEach((c, k) => {
+    const horiz = c.horizontal;
+    let series = c.series;
+    if (c.pct) series = series.map(s => { const t = s.data.reduce((a, b) => a + Number(b), 0) || 1;
+      return {...s, data: s.data.map(v => Math.round(1000 * Number(v) / t) / 10)}; });
+    const datasets = series.map(s => ({ label: s.label, data: s.data, backgroundColor: s.color, borderColor: s.color,
+      ...(c.highlight && series.length === 1 ? { backgroundColor: c.highlight.map(h => h ? '#f5a524' : s.color) } : {}) }));
+    if (c.line) datasets.push({ type: 'line', label: c.line.label, data: c.line.data, borderColor: '#e6edf7',
+      borderDash: [6, 4], pointRadius: 0, borderWidth: 2 });
+    const tick = { color: '#9fb0c8' };
+    new Chart(document.getElementById('ch-' + IDS[k]), { type: 'bar', data: { labels: c.labels, datasets },
+      options: { maintainAspectRatio: false, indexAxis: horiz ? 'y' : 'x',
+        plugins: { legend: { labels: { color: '#e6edf7' }, display: datasets.length > 1 } },
+        scales: { x: { stacked: c.stacked, ticks: tick }, y: { stacked: c.stacked, ticks: tick, beginAtZero: true } } } });
+  });
+</script>
+{% endblock %}

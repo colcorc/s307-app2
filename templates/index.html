@@ -1,25 +1,158 @@
 {% extends "base.html" %}
-{% block title %}Home{% endblock %}
+{% block title %}Dashboard{% endblock %}
 {% block content %}
-  <h1>Items</h1>
-  <p>Replace this page with your own front end once you have your own schema.</p>
-  {% if items %}
+  <h1>Coincidence Court · Outage Watchdog (prototype)</h1>
+  <p class="pitch">Pundits argue yes or no. <b>We built a court that rules on evidence</b>, and it
+    reopens the case every time a new outage files in.</p>
+
+  {% set nb = base.outages_per_30d|float if base else 0 %}
+  <div class="kpis">
+    <div class="kpi accent">
+      <div class="label">Independent outages, 30 days</div>
+      <div class="value">{{ recent.n_indep }} <small class="muted" style="font-size:1rem">vs {{ "%.1f"|format(nb) }}</small></div>
+      <div class="sub">{{ "%.1f"|format(recent.n_indep / nb) if nb else '–' }}× the background rate
+        (severity ≥ 4; 30 days to {{ recent.last_ts.strftime('%b %d') if recent.last_ts else '–' }})</div>
+    </div>
+    <div class="kpi">
+      <div class="label">Open case verdict</div>
+      {% if verdict %}
+        <div class="value text"><span class="ruling-tag {{ verdict.ruling|ruling_class }}" style="font-size:1.1rem">{{ verdict.ruling }}</span></div>
+        <div class="sub">{% if 'court.case_detail' in ENDPOINTS %}<a href="{{ url_for('court.case_detail', row_id=case.case_id) }}">{{ case.title }}</a>{% else %}{{ case.title }}{% endif %}</div>
+      {% else %}
+        <div class="value text muted">No verdict yet</div>
+        <div class="sub">{{ case.title if case else 'No cases' }}</div>
+      {% endif %}
+    </div>
+    <div class="kpi">
+      <div class="label">Nov 12–17 timing</div>
+      <div class="value" style="font-size:1.35rem">{{ verdict.p_timing|one_in if verdict else '–' }}</div>
+      <div class="sub">chance the week's clustering is luck
+        {% if verdict %}<span class="pval {{ verdict.p_timing|pclass }}">p = {{ verdict.p_timing|pval }}</span>{% endif %}</div>
+    </div>
+    <div class="kpi">
+      <div class="label">Preceded by a change</div>
+      <div class="value">{{ "%.0f%%"|format(100 * share_preceded) if share_preceded is not none else '–' }}</div>
+      <div class="sub">{{ recent.n_preceded }} of {{ recent.n_indep }} independent outages had a change
+        in the prior 72h; normal is {{ "%.0f%%"|format(100 * base.change_failure_rate|float) if base else '–' }}</div>
+    </div>
+    <div class="kpi">
+      <div class="label">Last live-feed sync</div>
+      {% if last_sync %}
+        <div class="value text">{{ last_sync.source }}</div>
+        <div class="sub">{{ last_sync.pulled_at|utc }} ·
+          {% if last_sync.ok %}<span class="badge green">ok</span> +{{ last_sync.rows_added }} rows
+          {% else %}<span class="badge red">failed</span>{% endif %}</div>
+      {% else %}
+        <div class="value text muted">Never</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="grid" style="grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr);">
+    <div class="card">
+      <div class="card-head">
+        <h2>The week of Nov 12, 2026</h2>
+        <span class="muted">dot size = impact score · color = stated cause · lines = cascades</span>
+      </div>
+      <div class="chart-box tall"><canvas id="timeline"></canvas></div>
+      <div class="legend">
+        {% for cause, color in timeline.causes.items() %}<span><i style="background:{{ color }}"></i>{{ cause }}</span>{% endfor %}
+        <span><i style="background:transparent;border:2px solid #fff"></i>preceded by a change (72h)</span>
+      </div>
+    </div>
+
+    <div>
+      {% if verdict %}
+      <div class="verdict-banner {{ verdict.ruling|ruling_class }}" style="display:block">
+        <div class="label">Latest ruling · {{ case.title }}</div>
+        <div class="ruling">{{ verdict.ruling }}</div>
+        <div class="stat-row" style="margin-top:0.6rem">
+          <div class="stat"><div class="k">Timing</div><span class="pval {{ verdict.p_timing|pclass }}">{{ verdict.p_timing|pval }}</span></div>
+          <div class="stat"><div class="k">Vendor</div><span class="pval {{ verdict.p_shared_vendor|pclass }}">{{ verdict.p_shared_vendor|pval }}</span></div>
+          <div class="stat"><div class="k">Trigger</div><span class="pval {{ verdict.p_trigger|pclass }}">{{ verdict.p_trigger|pval }}</span></div>
+        </div>
+        {% if 'court.case_detail' in ENDPOINTS %}<a class="button small" href="{{ url_for('court.case_detail', row_id=case.case_id) }}">Open the case →</a>{% endif %}
+      </div>
+      {% endif %}
+
+      <div class="card">
+        <h2>Live feeds</h2>
+        <ul class="list-plain">
+          {% for i in incidents %}
+            <li>
+              <span class="badge {{ 'illustrative' if i.source_type == 'Illustrative' else 'blue' }}">{{ i.source }}</span>
+              {% if i.url %}<a href="{{ i.url }}" target="_blank" rel="noopener">{{ i.title }}</a>{% else %}{{ i.title }}{% endif %}
+              <div class="muted" style="font-size:0.84rem">{{ i.scope or '' }} · {{ i.started_at|utc }}{% if not i.ended_at %} · <b>ongoing</b>{% endif %}</div>
+            </li>
+          {% else %}
+            <li class="muted">Nothing pulled yet.</li>
+          {% endfor %}
+        </ul>
+        {% if 'sync.index' in ENDPOINTS %}<p style="margin-top:0.6rem"><a href="{{ url_for('sync.index') }}">Sync feeds →</a></p>{% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="card table-wrap">
+    <h2>Cases on the docket</h2>
     <table>
-      <thead>
-        <tr><th>Name</th><th>Category</th><th class="num">Price</th><th class="num">Qty</th></tr>
-      </thead>
+      <thead><tr><th>Case</th><th>Window</th><th>Ruling</th><th class="num">p timing</th><th class="num">p vendor</th>
+        <th class="num">p trigger</th><th class="num">Relatedness</th><th>Status</th></tr></thead>
       <tbody>
-        {% for item in items %}
-          <tr>
-            <td>{{ item.name }}</td>
-            <td>{{ item.category }}</td>
-            <td class="num">${{ "%.2f"|format(item.price) }}</td>
-            <td class="num">{{ item.quantity }}</td>
-          </tr>
-        {% endfor %}
+      {% for c in cases %}
+        <tr>
+          <td>{% if 'court.case_detail' in ENDPOINTS %}<a href="{{ url_for('court.case_detail', row_id=c.case_id) }}">{{ c.title }}</a>{% else %}{{ c.title }}{% endif %}</td>
+          <td class="nowrap">{{ c.window_start.strftime('%b %d %Y') }}{% if c.window_end != c.window_start %} – {{ c.window_end.strftime('%b %d') }}{% endif %}</td>
+          <td>{% if c.ruling %}<span class="ruling-tag {{ c.ruling|ruling_class }}">{{ c.ruling }}</span>{% else %}<span class="muted">not tried</span>{% endif %}</td>
+          <td class="num"><span class="pval {{ c.p_timing|pclass }}">{{ c.p_timing|pval }}</span></td>
+          <td class="num"><span class="pval {{ c.p_shared_vendor|pclass }}">{{ c.p_shared_vendor|pval }}</span></td>
+          <td class="num"><span class="pval {{ c.p_trigger|pclass }}">{{ c.p_trigger|pval }}</span></td>
+          <td class="num mono">{{ "%.0f"|format(c.relatedness_index|float) if c.relatedness_index is not none else '–' }}</td>
+          <td>{{ c.status }}</td>
+        </tr>
+      {% endfor %}
       </tbody>
     </table>
-  {% else %}
-    <p>No items yet. <a href="{{ url_for('add_item') }}">Add one</a>, or run seed.sql in Supabase.</p>
-  {% endif %}
+  </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const T = {{ timeline|tojson }};
+  if (!window.Chart || !T.points.length) return;
+  Chart.defaults.color = '#8d9bb8';
+  Chart.defaults.borderColor = '#24324f';
+  const fmt = ms => new Date(ms).toLocaleString('en-US', {month: 'short', day: 'numeric', timeZone: 'America/New_York'});
+  const datasets = T.links.map(l => ({
+    type: 'line', data: l, borderColor: 'rgba(251,113,133,0.55)', borderWidth: 1.5,
+    borderDash: [4, 4], pointRadius: 0, fill: false, order: 2,
+  }));
+  datasets.push({
+    type: 'bubble', data: T.points, order: 1,
+    backgroundColor: T.points.map(p => p.color + (p.cascade ? '99' : 'dd')),
+    borderColor: T.points.map(p => p.preceded ? '#ffffff' : 'transparent'),
+    borderWidth: T.points.map(p => p.preceded ? 2 : 0),
+  });
+  new Chart(document.getElementById('timeline'), {
+    data: {datasets},
+    options: {
+      maintainAspectRatio: false, animation: false,
+      plugins: {
+        legend: {display: false},
+        tooltip: {filter: i => i.dataset.type === 'bubble', callbacks: {label: c => {
+          const p = c.raw;
+          return [`${p.org} · ${p.when}`, `${p.cause}${p.cascade ? ' (cascade)' : ''} · severity ${p.severity}`,
+                  `impact ${p.impact}${p.preceded ? ' · change in prior 72h' : ''}`];
+        }}},
+      },
+      scales: {
+        x: {type: 'linear', ticks: {callback: v => fmt(v), maxTicksLimit: 8}},
+        y: {type: 'linear', reverse: true, min: -0.7, max: T.orgs.length - 0.3,
+            ticks: {stepSize: 1, autoSkip: false, callback: v => T.orgs[v] || ''}, grid: {display: false}},
+      },
+    },
+  });
+})();
+</script>
 {% endblock %}

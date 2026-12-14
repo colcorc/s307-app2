@@ -2,28 +2,68 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>{% block title %}Your Project{% endblock %}</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Dashboard{% endblock %} · Coincidence Court</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  {% block head %}{% endblock %}
 </head>
 <body>
-  <nav>
-    <a href="{{ url_for('index') }}">Home</a>
-    <a href="{{ url_for('add_item') }}">Add</a>
-    <a href="{{ url_for('reports') }}">Reports</a>
-  </nav>
-
-  {% with messages = get_flashed_messages() %}
-    {% if messages %}
-      <ul class="flashes">
-        {% for message in messages %}
-          <li>{{ message }}</li>
-        {% endfor %}
-      </ul>
-    {% endif %}
-  {% endwith %}
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('index') }}">
+      <span class="brand-mark" aria-hidden="true">!</span>
+      <span>Coincidence Court <small>Outage Watchdog · prototype</small></span>
+    </a>
+    <nav>
+      <a href="{{ url_for('index') }}" {% if request.endpoint == 'index' %}class="active"{% endif %}>Dashboard</a>
+      {% for m in NAV if m.group == 'core' %}
+        <a href="{{ url_for(m.endpoint) }}"
+           {% if request.blueprint == m.name %}class="active"{% endif %}>{{ m.label }}</a>
+      {% endfor %}
+      {% if NAV|selectattr('group', 'equalto', 'addon')|list %}<span class="sep"></span>{% endif %}
+      {% for m in NAV if m.group == 'addon' %}
+        <a href="{{ url_for(m.endpoint) }}"
+           {% if request.blueprint == m.name %}class="active"{% endif %}>{{ m.label }}</a>
+      {% endfor %}
+      <details class="dropdown" style="margin-left:auto">
+        <summary>Data</summary>
+        <div class="menu-panel">
+          {% for m in NAV if m.group == 'data' %}
+            <a href="{{ url_for(m.endpoint) }}"><b>{{ m.label }}</b></a>
+          {% endfor %}
+          <hr>
+          {% for name, t in TABLES.items() %}
+            <a href="{{ url_for('list_table', table=name) }}">{{ t.label }}</a>
+          {% endfor %}
+          <hr>
+          <a href="{{ url_for('add_menu') }}">+ Add data</a>
+        </div>
+      </details>
+    </nav>
+    <span class="ai-pill {{ 'on' if AI_ON else 'off' }}"
+          title="{{ ('OPENAI_API_KEY is set: ' ~ AI_MODEL) if AI_ON else 'No OPENAI_API_KEY: AI features use keyword rules and templates' }}">
+      AI {{ 'live' if AI_ON else 'offline' }}
+    </span>
+  </header>
 
   <main>
+    {% with messages = get_flashed_messages() %}
+      {% if messages %}
+        <ul class="flashes">
+          {% for message in messages %}<li>{{ message }}</li>{% endfor %}
+        </ul>
+      {% endif %}
+    {% endwith %}
+
     {% block content %}{% endblock %}
   </main>
+
+  <footer>
+    Prototype for a class case study. Outage facts from public reporting (sources in README).
+    Dependency and change-event data marked <i>Illustrative</i> are modeled, not reported.
+    Organization names identify the public outages only; not affiliated with or endorsed by
+    any company or agency named.
+  </footer>
+  {% block scripts %}{% endblock %}
 </body>
 </html>

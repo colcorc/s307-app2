@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Blast Radius{% endblock %}
+{% block content %}
+  <h1>Blast Radius Map</h1>
+  <p class="pitch">Pick a vendor and see <b>who else goes down when it fails</b>, directly or
+    several hops away.</p>
+
+  <div class="card">
+    <form class="inline" method="get" action="#" onsubmit="var s=document.getElementById('vpick'); if(s.value){location.href=s.value;} return false;">
+      <label for="vpick"><b>Vendor</b></label>
+      <select id="vpick" aria-label="Vendor">
+        <option value="">Choose a vendor...</option>
+        {% for v in vendors %}<option value="{{ url_for('blast.vendor_detail', row_id=v.vendor_id) }}">{{ v.name }} ({{ v.vendor_type }})</option>{% endfor %}
+      </select>
+      <button type="submit">Show blast radius</button>
+    </form>
+    <p class="caption">Why the watchdog cares: when eight outages land in one week, the first question is
+      whether they share a hidden upstream vendor. A vendor that reaches a large share of critical
+      infrastructure is a single point of failure for the whole country, not just for its customers.</p>
+  </div>
+
+  {% if ranking %}
+  <div class="grid" style="grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr);">
+    <div class="card">
+      <div class="card-head"><h2>Vendors ranked by blast radius</h2>
+        <span class="muted">{{ n_crit }} critical-infrastructure organizations in total</span></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th>Vendor</th><th>Type</th><th class="num">Orgs reached</th>
+            <th class="num">Critical-infra</th><th class="num">Concentration</th>
+            <th class="num">People exposed</th><th class="num">With Nov 2026 outage</th>
+          </tr></thead>
+          <tbody>
+          {% for r in ranking %}
+            <tr>
+              <td><a href="{{ url_for('blast.vendor_detail', row_id=r.vendor_id) }}"><b>{{ r.name }}</b></a></td>
+              <td class="nowrap">{{ r.vendor_type }}</td>
+              <td class="num mono nowrap">{{ r.orgs_reached }} <small class="muted">({{ r.direct_orgs }} direct)</small></td>
+              <td class="num mono">{{ r.crit_reached }}</td>
+              <td class="num mono">{{ "%.0f%%"|format(100 * r.concentration|float) }}</td>
+              <td class="num mono">{{ r.people_exposed|bignum }}</td>
+              <td class="num mono">{% if r.orgs_with_outage %}<span class="badge red">{{ r.orgs_with_outage }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="caption"><b>Concentration</b> = critical-infrastructure organizations a vendor reaches &divide; all
+        {{ n_crit }}. People exposed is an upper bound: the same person is a customer of several organizations.</p>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Top 10 by organizations reached</h2></div>
+      <div class="chart-box tall"><canvas id="topchart"></canvas></div>
+      <div class="legend"><span><i style="background:#f5a524"></i>Other organizations</span>
+        <span><i style="background:#ef4444"></i>Critical infrastructure</span></div>
+    </div>
+  </div>
+  {% else %}
+    <div class="card"><p class="muted">No dependency data to rank yet.</p></div>
+  {% endif %}
+
+  <div class="card">
+    <div class="card-head"><h2>The SQL behind it</h2><span class="muted">recursive view + GROUP BY</span></div>
+    <pre class="mono" style="overflow:auto;margin:0">-- v_shared_upstream expands org -> vendor -> vendor with a recursive CTE (hops = 1 is direct)
+SELECT v.name,
+       COUNT(*)                                    AS orgs_reached,
+       COUNT(*) FILTER (WHERE o.is_critical_infra) AS critical_reached,
+       SUM(o.customers_m) * 1000000                AS people_exposed
+FROM v_shared_upstream su
+JOIN organizations o ON o.org_id = su.org_id
+JOIN vendors v       ON v.vendor_id = su.vendor_id
+GROUP BY v.vendor_id, v.name
+ORDER BY orgs_reached DESC;</pre>
+  </div>
+{% endblock %}
+{% block scripts %}
+{% if ranking %}
+<script>
+  const topv = {{ chart|tojson }};
+  new Chart(document.getElementById('topchart'), {
+    type: 'bar',
+    data: {
+      labels: topv.map(t => t.name.replace(' (Early Warning Services)', '')),
+      datasets: [
+        {label: 'Critical infrastructure', data: topv.map(t => t.crit), backgroundColor: '#ef4444'},
+        {label: 'Other', data: topv.map(t => t.orgs - t.crit), backgroundColor: '#f5a524'}
+      ]
+    },
+    options: {
+      indexAxis: 'y', maintainAspectRatio: false,
+      plugins: {legend: {display: false}},
+      scales: {
+        x: {stacked: true, ticks: {color: '#9fb0cf'}, grid: {color: '#24324f'}},
+        y: {stacked: true, ticks: {color: '#e6ecf8', font: {size: 12}}, grid: {display: false}}
+      }
+    }
+  });
+</script>
+{% endif %}
+{% endblock %}

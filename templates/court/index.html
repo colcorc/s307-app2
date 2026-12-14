@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Court{% endblock %}
+{% block content %}
+  <h1>The Court</h1>
+  <p class="pitch">Pundits argue yes or no. <b>We built a court that rules on evidence</b>, and it
+    reopens the case every time a new outage files in.</p>
+
+  <div class="card table-wrap">
+    <h2>Cases on the docket</h2>
+    <table>
+      <thead><tr><th>Case</th><th>Window</th><th>Ruling</th><th class="num">p timing</th><th class="num">p vendor</th>
+        <th class="num">p trigger</th><th class="num">Relatedness</th><th>Status</th></tr></thead>
+      <tbody>
+      {% for c in cases %}
+        <tr>
+          <td><a href="{{ url_for('court.case_detail', row_id=c.case_id) }}">{{ c.title }}</a></td>
+          <td class="nowrap">{{ c.window_start.strftime('%b %d %Y') }}{% if c.window_end != c.window_start %} – {{ c.window_end.strftime('%b %d') }}{% endif %}</td>
+          <td>{% if c.ruling %}<span class="ruling-tag {{ c.ruling|ruling_class }}">{{ c.ruling }}</span>{% else %}<span class="muted">not tried</span>{% endif %}</td>
+          <td class="num"><span class="pval {{ c.p_timing|pclass }}">{{ c.p_timing|pval }}</span></td>
+          <td class="num"><span class="pval {{ c.p_shared_vendor|pclass }}">{{ c.p_shared_vendor|pval }}</span></td>
+          <td class="num"><span class="pval {{ c.p_trigger|pclass }}">{{ c.p_trigger|pval }}</span></td>
+          <td class="num mono">{{ "%.0f"|format(c.relatedness_index|float) if c.relatedness_index is not none else '–' }}</td>
+          <td>{{ c.status }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="8" class="muted">No cases yet. Create one below.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Create a case</h2>
+    <p class="muted">Step 1: pick a window and a severity floor to see the outages that fit. Step 2: edit the list, name the case, and the court rules.</p>
+    <form method="get" action="{{ url_for('court.index') }}" class="inline">
+      <label>Window start <input type="date" name="start" value="{{ start or '' }}" required></label>
+      <label>Window end <input type="date" name="end" value="{{ end or '' }}" required></label>
+      <label>Min severity
+        <select name="sev">{% for s in range(1, 6) %}<option value="{{ s }}" {{ 'selected' if s == sev }}>{{ s }}</option>{% endfor %}</select>
+      </label>
+      <button type="submit" class="secondary">Find outages</button>
+    </form>
+
+    {% if candidates is not none %}
+      <form method="post" action="{{ url_for('court.index') }}" style="margin-top:1rem">
+        <input type="hidden" name="start" value="{{ start }}">
+        <input type="hidden" name="end" value="{{ end }}">
+        <input type="hidden" name="sev" value="{{ sev }}">
+        <label>Case title <input type="text" name="title" maxlength="120" value="{{ title_in }}" required style="min-width:26rem"
+               placeholder="e.g. Nov 18-20 2026 follow-up"></label>
+        {% if candidates %}
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>On trial</th><th>Organization</th><th>Sector</th><th>Start (ET)</th><th class="num">Sev</th><th>Cause</th><th></th></tr></thead>
+            <tbody>
+            {% for o in candidates %}
+              <tr>
+                <td><input type="checkbox" name="outage_id" value="{{ o.outage_id }}" checked></td>
+                <td>{{ o.org_name }}</td><td>{{ o.sector }}</td>
+                <td class="nowrap">{{ o.start_et|et }}</td>
+                <td class="num">{{ o.severity }}</td>
+                <td>{{ o.cause_category }}</td>
+                <td>{% if o.cascade_of_outage_id %}<span class="badge red">cascade of #{{ o.cascade_of_outage_id }}</span>{% endif %}
+                    {% if o.is_historical %}<span class="badge blue">library</span>{% endif %}
+                    {% if o.source_type == 'Illustrative' %}<span class="badge illustrative">Illustrative</span>{% endif %}</td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <button type="submit">Open the case and rule</button>
+        {% else %}
+          <p class="muted">No outages in that window at severity {{ sev }} or higher. Widen the window or lower the severity.</p>
+        {% endif %}
+      </form>
+    {% endif %}
+  </div>
+{% endblock %}

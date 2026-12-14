@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Blast Radius: {{ vendor.name }}{% endblock %}
+{% block head %}
+  <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+{% endblock %}
+{% block content %}
+  <p class="muted"><a href="{{ url_for('blast.index') }}">&larr; All vendors</a></p>
+  <h1>{{ vendor.name }}
+    <span class="badge amber">{{ vendor.vendor_type }}</span>
+    <span class="badge blue">market share {{ "%.0f%%"|format(100 * vendor.market_share|float) }}</span></h1>
+
+  <div class="callout warn" style="display:block"><div style="font-size:1.3rem">
+    If <b>{{ vendor.name }}</b> failed today, these <b>{{ stats.orgs }} organizations</b> and
+    about <b>{{ stats.people|bignum }} people</b> are exposed.</div>
+    <div class="caption">Upper bound: the same person is a customer of several organizations, so the
+      real number of distinct people is lower.</div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi accent"><div class="label">Organizations reached</div>
+      <div class="value">{{ stats.orgs }}</div>
+      <div class="sub">{{ stats.with_outage }} had an outage in the Nov 2026 cluster</div></div>
+    <div class="kpi"><div class="label">Critical-infrastructure orgs</div>
+      <div class="value">{{ stats.crit }}</div><div class="sub">of {{ stats.n_crit }} in the database</div></div>
+    <div class="kpi"><div class="label">Concentration score</div>
+      <div class="value">{{ "%.0f%%"|format(100 * stats.concentration) }}</div>
+      <div class="sub">share of all critical infrastructure this vendor reaches</div></div>
+    <div class="kpi"><div class="label">Direct vs indirect</div>
+      <div class="value">{{ stats.direct }} <small class="muted" style="font-size:1rem">/ {{ stats.indirect }}</small></div>
+      <div class="sub">direct (1 hop) / indirect (2+ hops)</div></div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>Dependency graph</h2>
+      <span class="muted">arrows point from a customer to what it depends on</span></div>
+    <div id="blast-graph" style="height:640px;background:#0a1020;border:1px solid var(--line);border-radius:8px"></div>
+    <div class="legend">
+      <span><i style="background:#f5a524"></i>Vendor</span>
+      <span><i style="background:#ef4444"></i>Critical-infrastructure org</span>
+      <span><i style="background:#60a5fa"></i>Other org</span>
+      <span><i style="background:transparent;border:2px solid #fff"></i>Outage in Nov 2026</span>
+      <span class="muted">Upstream vendors sit above {{ vendor.name }}; customers sit below.</span>
+    </div>
+    {% if upstream %}<p class="caption">{{ vendor.name }} itself depends on:
+      {% for v, d in upstream %}<a href="{{ url_for('blast.vendor_detail', row_id=v.vendor_id) }}">{{ v.name }}</a>{{ ", " if not loop.last }}{% endfor %}.</p>{% endif %}
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>Click an outage, light up its upstream vendors</h2>
+      <span class="muted">non-historical outages (Nov 2026)</span></div>
+    <div id="outage-chips" style="display:flex;flex-wrap:wrap;gap:0.5rem">
+      {% for x in outages %}
+        <a href="?outage={{ x.outage_id }}" class="badge {{ 'red' if x.in_radius else 'blue' }}"
+           data-outage="{{ x.outage_id }}" data-org="{{ x.org_id }}"
+           style="cursor:pointer;font-size:0.9rem;padding:0.35rem 0.7rem{% if x.outage_id == selected %};outline:2px solid #fff{% endif %}">
+          {{ x.org_name }} · {{ x.start_et.strftime('%b %d') }}</a>
+      {% else %}<span class="muted">No live outages recorded.</span>{% endfor %}
+    </div>
+    <p id="outage-readout" class="caption">Red chips are organizations inside this vendor's blast radius.
+      Click one to see every vendor it depends on, directly and indirectly.</p>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>Organizations downstream of {{ vendor.name }}</h2>
+      <span class="muted">{{ orgs|length }} organizations</span></div>
+    {% if orgs %}
+    <div class="table-wrap"><table>
+      <thead><tr><th>Organization</th><th>Sector</th><th class="num">Hops</th><th>Path</th>
+        <th>Criticality</th><th>Source</th><th class="num">Customers</th><th>Most recent outage</th></tr></thead>
+      <tbody>
+      {% for o in orgs %}
+        <tr>
+          <td><b>{{ o.name }}</b>{% if o.is_critical_infra %} <span class="badge red">critical</span>{% endif %}</td>
+          <td>{{ o.sector }}</td>
+          <td class="num mono">{{ o.hops }}</td>
+          <td class="muted">{{ o.chain }}</td>
+          <td>{{ o.criticality }}</td>
+          <td><span class="badge {{ 'illustrative' if o.source_type == 'Illustrative' else 'green' }}">{{ o.source_type }}</span></td>
+          <td class="num mono">{{ ((o.customers_m|float) * 1000000)|bignum }}</td>
+          <td class="nowrap">{% if o.last_outage_et %}{{ o.last_outage_et.strftime('%b %d, %Y') }}
+            {% if not o.last_hist %}<span class="badge red">Nov 2026</span>{% endif %}{% else %}<span class="muted">none</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody></table></div>
+    {% else %}<p class="muted">No organization depends on this vendor in the data.</p>{% endif %}
+    <p class="caption">Dependency links are <i>Illustrative</i> (modeled from public architecture
+      write-ups), not confirmed contracts.</p>
+  </div>
+
+  {% if 'court.case_detail' in ENDPOINTS %}
+  <div class="card">
+    <div class="card-head"><h2>Cases where this vendor was the top suspect</h2></div>
+    {% if cases %}<ul class="list-plain">{% for c in cases %}
+      <li><a href="{{ url_for('court.case_detail', row_id=c.case_id) }}">{{ c.title }}</a></li>{% endfor %}</ul>
+    {% else %}<p class="muted">No verdict has named this vendor as the top shared vendor.</p>{% endif %}
+  </div>
+  {% endif %}
+
+  <script type="application/json" id="blast-data">{{ graph|tojson }}</script>
+{% endblock %}
+{% block scripts %}
+  <script src="{{ url_for('static', filename='blast.js') }}"></script>
+{% endblock %}

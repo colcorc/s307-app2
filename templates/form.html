@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit' if mode == 'edit' else 'Add' }} {{ cfg.label }}{% endblock %}
+{% block content %}
+  <h1>{{ 'Edit' if mode == 'edit' else 'Add to' }} {{ cfg.label }}{% if mode == 'edit' %} #{{ row_id }}{% endif %}</h1>
+  <form method="post" class="card narrow">
+    {% for c in cfg.columns %}
+      {% set v = row.get(c.name) if row else none %}
+      {% set v = '' if v is none else v %}
+      {% if c.type == 'bool' %}
+        <label class="check">
+          <input type="checkbox" name="{{ c.name }}"
+                 {% if (row is none and c.default is not false) or v == true or v == 'on' %}checked{% endif %}>
+          {{ c.label or c.name }}
+        </label>
+      {% else %}
+        <label>
+          {{ c.label or c.name }}{% if c.required %} *{% endif %}
+          {% if c.type == 'fk' %}
+            <select name="{{ c.name }}" {% if c.required %}required{% endif %}>
+              <option value="">-- choose --</option>
+              {% for id, label in lookups[c.name] %}
+                <option value="{{ id }}" {% if v|string == id|string %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          {% elif c.type == 'choice' %}
+            <select name="{{ c.name }}" {% if c.required %}required{% endif %}>
+              <option value="">-- choose --</option>
+              {% for opt in c.options %}
+                <option {% if v == opt %}selected{% endif %}>{{ opt }}</option>
+              {% endfor %}
+            </select>
+          {% elif c.type == 'textarea' %}
+            <textarea name="{{ c.name }}" rows="3" {% if c.required %}required{% endif %}>{{ v }}</textarea>
+          {% else %}
+            <input name="{{ c.name }}" value="{{ v }}"
+              {% if c.type == 'int' %}type="number" step="1"
+              {% elif c.type == 'decimal' %}type="number" step="0.01"
+              {% elif c.type == 'date' %}type="date"
+              {% elif c.type == 'datetime' %}type="text" placeholder="YYYY-MM-DD HH:MM-05"
+              {% elif c.type == 'email' %}type="email"
+              {% else %}type="text"{% endif %}
+              {% if c.min is defined %}min="{{ c.min }}"{% endif %}
+              {% if c.required %}required{% endif %}>
+          {% endif %}
+        </label>
+      {% endif %}
+    {% endfor %}
+    <button type="submit">Save</button>
+    <a href="{{ url_for('list_table', table=table) }}">Cancel</a>
+  </form>
+{% endblock %}

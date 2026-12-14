@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}{{ cfg.label }}{% endblock %}
+{% block content %}
+  <h1>{{ cfg.label }}</h1>
+  <p><a class="button" href="{{ url_for('add_row', table=table) }}">+ Add to {{ cfg.label }}</a>
+     <span class="muted">&nbsp; {{ "{:,}".format(rows|length) }} rows</span></p>
+  {% if rows %}
+    <div class="card table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          {% for c in cfg.columns if c.show is not false %}
+            <th{% if c.type in ('int', 'decimal') %} class="num"{% endif %}>{{ c.label or c.name }}</th>
+          {% endfor %}
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+          <tr>
+            <td>{{ row[cfg.pk] }}</td>
+            {% for c in cfg.columns if c.show is not false %}
+              {% set v = row[c.name] %}
+              {% if c.type == 'fk' %}
+                {% set ref = TABLES[c.ref] %}
+                {% if ref.detail and ref.detail in ENDPOINTS and v is not none %}
+                  <td><a href="{{ url_for(ref.detail, row_id=v) }}">{{ fk_labels[c.name].get(v, v) }}</a></td>
+                {% else %}
+                  <td>{{ fk_labels[c.name].get(v, v) if v is not none }}</td>
+                {% endif %}
+              {% elif cfg.detail and cfg.detail in ENDPOINTS and c.name == cfg.link_column %}
+                <td><a href="{{ url_for(cfg.detail, row_id=row[cfg.pk]) }}">{{ v }}</a></td>
+              {% elif c.type == 'decimal' and c.fmt == 'p' %}
+                <td class="num mono">{{ v|pval if v is not none }}</td>
+              {% elif c.type == 'decimal' and c.fmt == '3' %}
+                <td class="num">{{ "{:,.3f}".format(v) if v is not none }}</td>
+              {% elif c.type == 'decimal' %}
+                <td class="num">{{ "{:,.2f}".format(v) if v is not none }}</td>
+              {% elif c.type == 'datetime' %}
+                <td class="nowrap">{{ v|utc if v is not none }}</td>
+              {% elif c.type == 'int' %}
+                <td class="num">{{ v if v is not none }}</td>
+              {% elif c.type == 'bool' %}
+                <td>{{ 'Yes' if v else 'No' }}</td>
+              {% else %}
+                <td>{{ v if v is not none }}</td>
+              {% endif %}
+            {% endfor %}
+            <td class="actions">
+              <a href="{{ url_for('edit_row', table=table, row_id=row[cfg.pk]) }}">Edit</a>
+              <form method="post" action="{{ url_for('delete_row', table=table, row_id=row[cfg.pk]) }}"
+                    onsubmit="return confirm('Delete this row?');">
+                <button type="submit" class="link danger">Delete</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  {% else %}
+    <p>No rows yet. Add one, or run seed.sql in Supabase.</p>
+  {% endif %}
+{% endblock %}

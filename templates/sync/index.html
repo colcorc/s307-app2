@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Live feeds{% endblock %}
+{% block content %}
+<h1>Live feeds</h1>
+<p class="lead">Pull fresh public data into the court's tables. Each button makes one request to one provider; if a feed is down or a key is missing, the seeded data stays exactly as it was.</p>
+
+<div class="grid grid-2">
+  {% for c in cards %}
+  <div class="card">
+    <div class="card-head"><h2>{{ c.name }}</h2>
+      {% if c.needs_key %}
+        {% if c.has_key %}<span class="badge green">token set</span>{% else %}<span class="badge amber">token required, not set</span>{% endif %}
+      {% elif c.env %}
+        {% if c.has_key %}<span class="badge green">API key set</span>{% else %}<span class="badge">API key optional, not set</span>{% endif %}
+      {% else %}<span class="badge blue">no key needed</span>{% endif %}
+    </div>
+    <p>{{ c.blurb }}</p>
+    <p class="muted mono" style="font-size:0.8rem; word-break:break-all">{{ c.url }}</p>
+    <p class="muted">
+      {% if c.last %}Last pull {{ c.last.pulled_at|utc }}:
+        {% if c.last.ok %}<span class="badge green">ok</span> {{ c.last.rows_added }} new{% else %}<span class="badge red">failed</span>{% endif %}
+      {% else %}Never pulled.{% endif %}
+    </p>
+    <form method="post" action="{{ url_for('sync.index') }}" class="inline">
+      <input type="hidden" name="source" value="{{ c.key }}">
+      <button type="submit">Pull now</button>
+    </form>
+    {% if c.blocked %}<p class="caption">Without {{ c.env }} this logs a "no token" entry and changes nothing.</p>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+
+<div class="card table-wrap">
+  <h2>Pull history (latest 20)</h2>
+  <table>
+    <thead><tr><th>When</th><th>Feed</th><th>Result</th><th class="num">New rows</th><th>Message</th></tr></thead>
+    <tbody>
+    {% for h in history %}
+      <tr><td class="nowrap">{{ h.pulled_at|utc }}</td><td>{{ h.source }}</td>
+          <td>{% if h.ok %}<span class="badge green">ok</span>{% else %}<span class="badge red">failed</span>{% endif %}</td>
+          <td class="num mono">{{ h.rows_added }}</td><td class="muted">{{ h.message or '' }}</td></tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">No pulls yet. Press a button above.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="caption">Why the watchdog cares: the forecast and the dashboard are only as good as how fresh these feeds are.</p>
+</div>
+{% endblock %}

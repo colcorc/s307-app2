@@ -1,0 +1,293 @@
+{% extends "base.html" %}
+{% block title %}Methods{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+{% endblock %}
+{% macro pv(p) %}<span class="pval {{ p|pclass }}">{{ p|pval }}</span>{% endmacro %}
+{% block content %}
+  <h1>Methods: show the math</h1>
+  <p class="lead">Every number on the court page comes from the formulas below, computed live for the selected case.
+    Statistics use only Python's standard library; each test is a few lines of arithmetic.</p>
+
+  <form method="get" action="{{ url_for('methods.index') }}" class="inline">
+    <label>Case
+      <select name="case" onchange="this.form.submit()">
+        {% for c in cases %}<option value="{{ c.case_id }}" {{ 'selected' if c.case_id == case_id }}>#{{ c.case_id }} · {{ c.title }}</option>{% endfor %}
+      </select></label>
+    <label>α <input type="number" step="0.01" min="0.001" max="0.5" name="alpha" value="{{ alpha }}" style="width:5.5rem"></label>
+    {% for arg, key in [('w_people','people'),('w_revenue','revenue'),('w_customers','customers'),('w_crit','criticality'),('w_duration','duration')] %}
+      <input type="hidden" name="{{ arg }}" value="{{ weights[key] }}">
+    {% endfor %}
+    <button type="submit" class="secondary small">Apply</button>
+  </form>
+
+  {% if not r %}
+    <div class="callout">No case selected or the case has no data. <a href="{{ url_for('court.index') }}">Create a case</a>.</div>
+  {% else %}
+  {% set t = r.timing %}{% set v = r.vendor %}{% set g = r.trigger %}{% set f = r.fingerprint %}{% set fi = r.fisher %}
+  <p class="muted">Selected: <a href="{{ url_for('court.case_detail', row_id=case_id) }}">{{ r.case.title }}</a> ·
+    {{ r.n_rows }} outages · {{ r.n_orgs }} organizations · {{ r.n_independent }} independent ·
+    ruling <span class="ruling-tag {{ r.verdict.ruling|ruling_class }}">{{ r.verdict.ruling }}</span></p>
+
+  <p class="muted">Jump to: <a href="#impact">impact</a> · <a href="#timing">timing</a> · <a href="#vendor">vendor</a> ·
+    <a href="#trigger">trigger</a> · <a href="#fingerprint">fingerprint</a> · <a href="#fisher">Fisher</a> ·
+    <a href="#verdict">verdict</a> · <a href="#why-not-coincidence">why not a coincidence</a></p>
+
+  <!-- IMPACT -->
+  <div class="methods-card" id="impact">
+    <h2>1. Impact score</h2>
+    <p class="question">How big was each outage, on one comparable scale?</p>
+    <table class="vars-table"><thead><tr><th>Symbol</th><th>Meaning</th><th>Source</th><th>Weight</th></tr></thead><tbody>
+      <tr><td>z_people</td><td>z-score of log10(people affected)</td><td>outages.people_affected</td><td class="mono">{{ weights.people }}</td></tr>
+      <tr><td>z_revenue</td><td>z-score of log10(org revenue)</td><td>organizations.revenue_usd_b</td><td class="mono">{{ weights.revenue }}</td></tr>
+      <tr><td>z_customers</td><td>z-score of log10(org customers)</td><td>organizations.customers_m</td><td class="mono">{{ weights.customers }}</td></tr>
+      <tr><td>crit</td><td>sector criticality (0 to 1)</td><td>sectors.criticality_weight</td><td class="mono">{{ weights.criticality }}</td></tr>
+      <tr><td>z_duration</td><td>z-score of duration in hours</td><td>outages.start_ts, end_ts</td><td class="mono">{{ weights.duration }}</td></tr>
+    </tbody></table>
+    <div class="formula">$$\text{impact} = w_1 z(\log_{10}\text{people}) + w_2 z(\log_{10}\text{revenue}) + w_3 z(\log_{10}\text{customers}) + w_4\,\text{crit} + w_5 z(\text{duration})$$
+      $$\text{defaults: } 0.35,\ 0.20,\ 0.15,\ 0.20,\ 0.10 \qquad z(x) = \frac{x - \bar{x}_{\text{library}}}{s_{\text{library}}}$$</div>
+    <form method="get" action="{{ url_for('methods.index') }}" class="inline">
+      <input type="hidden" name="case" value="{{ case_id }}"><input type="hidden" name="alpha" value="{{ alpha }}">
+      <label>people <input type="number" step="0.05" min="0" name="w_people" value="{{ weights.people }}" style="width:5rem"></label>
+      <label>revenue <input type="number" step="0.05" min="0" name="w_revenue" value="{{ weights.revenue }}" style="width:5rem"></label>
+      <label>customers <input type="number" step="0.05" min="0" name="w_customers" value="{{ weights.customers }}" style="width:5rem"></label>
+      <label>criticality <input type="number" step="0.05" min="0" name="w_crit" value="{{ weights.criticality }}" style="width:5rem"></label>
+      <label>duration <input type="number" step="0.05" min="0" name="w_duration" value="{{ weights.duration }}" style="width:5rem"></label>
+      <button type="submit" class="secondary small">Recompute</button>
+      <a class="button secondary small" href="{{ url_for('methods.index', case=case_id) }}">Reset</a>
+    </form>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Outage</th><th class="num">z people</th><th class="num">z revenue</th><th class="num">z customers</th>
+          <th class="num">crit</th><th class="num">z duration</th><th class="num">Default impact</th><th class="num">With your weights</th></tr></thead>
+        <tbody>
+        {% for x in impact_rows %}{% set o = x.o %}
+          <tr><td>{{ o.org_name }}</td>
+            <td class="num mono">{{ "%.2f"|format(o.z_people|float) if o.z_people is not none else '–' }}</td>
+            <td class="num mono">{{ "%.2f"|format(o.z_revenue|float) if o.z_revenue is not none else '–' }}</td>
+            <td class="num mono">{{ "%.2f"|format(o.z_customers|float) if o.z_customers is not none else '–' }}</td>
+            <td class="num mono">{{ "%.2f"|format(o.criticality_weight|float) }}</td>
+            <td class="num mono">{{ "%.2f"|format(o.z_duration|float) if o.z_duration is not none else '–' }}</td>
+            <td class="num mono">{{ "%.2f"|format(x.default) if x.default is not none else '–' }}</td>
+            <td class="num mono"><b>{{ "%.2f"|format(x.new.score) }}</b></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="reading">An impact above 0 means bigger than the average library outage. It feeds the fingerprint vector, not the verdict.</p>
+    <ul class="limits">
+      <li>z-scores are relative to the historical library, which under-counts small outages and includes 150 modeled Composite background outages.</li>
+      <li>Missing people-affected counts are treated as 0 in the z-score.</li>
+    </ul>
+  </div>
+
+  <!-- TIMING -->
+  <div class="methods-card" id="timing">
+    <h2>2. Timing test {{ pv(t.p) }}</h2>
+    <p class="question">{{ t.question }}</p>
+    <table class="vars-table"><thead><tr><th>Symbol</th><th>Meaning</th><th>Source</th><th>Value</th></tr></thead><tbody>
+      <tr><td>H</td><td>historical outages at severity ≥ {{ r.case.min_severity }} in the baseline period</td><td>outages (is_historical), baselines.period_*</td><td class="mono">{{ t.inputs.hist_all }}</td></tr>
+      <tr><td>D</td><td>days in the baseline period</td><td>baselines.period_start/end</td><td class="mono">{{ t.inputs.hist_days }}</td></tr>
+      <tr><td>w</td><td>days in the case window</td><td>cases.window_start/end</td><td class="mono">{{ t.inputs.window_days }}</td></tr>
+      <tr><td>λ</td><td>expected outages in the window</td><td>H / D · w</td><td class="mono">{{ "%.3f"|format(t.lambda) }}</td></tr>
+      <tr><td>k</td><td>outages on trial (cascades included)</td><td>case_outages</td><td class="mono">{{ t.inputs.k_all }}</td></tr>
+      <tr><td>k_ind</td><td>independent outages (no cascade_of)</td><td>outages.cascade_of_outage_id</td><td class="mono">{{ t.inputs.k_independent }}</td></tr>
+    </tbody></table>
+    <div class="formula">$$\lambda = \frac{H}{D}\,w \qquad p = P(X \ge k) = 1 - \sum_{i=0}^{k-1} \frac{e^{-\lambda}\lambda^{i}}{i!}$$
+      $$\text{gap test: observed mean gap vs. expected } \frac{24}{\text{rate per day}} \text{ hours}$$</div>
+    <ol class="steps">{% for s in t.steps %}<li>{{ s }}</li>{% endfor %}</ol>
+    <div class="formula">$${{ calc.timing }}$$ $${{ calc.timing_ind }}$$</div>
+    <p><b>p (all on trial) = {{ pv(t.p) }}</b>, {{ t.p|one_in }}. Independent only: {{ pv(t.p_independent) }} ({{ t.p_independent|one_in }}).</p>
+    {% if t.gap_test %}<p class="muted">Gap test: independent outages came on average {{ "%.1f"|format(t.gap_test.observed_mean_gap_hours) }} hours apart
+      {% if t.gap_test.expected_gap_hours %}against {{ "%.1f"|format(t.gap_test.expected_gap_hours) }} hours expected{% endif %}.</p>{% endif %}
+    <p class="reading">{{ t.reading }}</p>
+    <ul class="limits">
+      <li>Poisson assumes independent arrivals at a constant rate; real outages cluster a little (holidays, big releases).</li>
+      <li>The timing gate counts cascades as organizations going down; the independent-only p is shown as the stricter check.</li>
+      <li>The historical library under-counts small outages and includes 150 modeled Composite background outages.</li>
+      <li>The window length is a modeling choice: the same events in a longer window look less unusual.</li>
+    </ul>
+  </div>
+
+  <!-- VENDOR -->
+  <div class="methods-card" id="vendor">
+    <h2>3. Shared-vendor test {{ pv(v.p) }}</h2>
+    <p class="question">{{ v.question }}</p>
+    <table class="vars-table"><thead><tr><th>Symbol</th><th>Meaning</th><th>Source</th><th>Value</th></tr></thead><tbody>
+      <tr><td>n</td><td>distinct organizations on trial</td><td>case_outages → outages.org_id</td><td class="mono">{{ r.n_orgs }}</td></tr>
+      <tr><td>s_V</td><td>market share of the top vendor{% if v.top_vendor %} ({{ v.top_vendor.name }}){% endif %}</td><td>vendors.market_share</td><td class="mono">{{ "%.2f"|format(v.top_vendor.share) if v.top_vendor else '–' }}</td></tr>
+      <tr><td>k_V</td><td>organizations that reach the vendor (directly or through other vendors)</td><td>dependencies, vendor_dependencies</td><td class="mono">{{ v.top_vendor.k if v.top_vendor else '–' }}</td></tr>
+      <tr><td>m</td><td>vendors tested (Bonferroni divisor)</td><td>v_shared_upstream</td><td class="mono">{{ v.inputs.m_vendors_tested }}</td></tr>
+    </tbody></table>
+    <div class="formula">$$p_V = P(X \ge k_V),\quad X \sim \mathrm{Binomial}(n, s_V) \qquad p = \min(1,\ m \cdot p_V)$$</div>
+    <ol class="steps">{% for s in v.steps %}<li>{{ s }}</li>{% endfor %}</ol>
+    {% if calc.vendor %}<div class="formula">$${{ calc.vendor }}$$</div>{% endif %}
+    {% if v.vendors %}
+    <div class="table-wrap"><table>
+      <thead><tr><th>Vendor</th><th>Type</th><th class="num">share</th><th class="num">k</th><th class="num">expected</th><th class="num">p raw</th><th class="num">p Bonferroni</th></tr></thead>
+      <tbody>{% for x in v.vendors[:6] %}<tr><td>{{ x.name }}</td><td>{{ x.vendor_type }}</td><td class="num mono">{{ "%.2f"|format(x.share) }}</td>
+        <td class="num mono">{{ x.k }}</td><td class="num mono">{{ "%.2f"|format(x.expected) }}</td>
+        <td class="num">{{ pv(x.p_raw) }}</td><td class="num">{{ pv(x.p_adj) }}</td></tr>{% endfor %}</tbody>
+    </table></div>{% endif %}
+    <p><b>p = {{ pv(v.p) }}</b></p>
+    <p class="reading">{{ v.reading }}</p>
+    <ul class="limits">
+      <li>Dependency data marked Illustrative is modeled, not reported; see the Illustrative badge on the dependencies table.</li>
+      <li>Market share approximates the chance an org uses a vendor; it ignores that large firms use many vendors.</li>
+      <li>Bonferroni is conservative: it can hide a real shared vendor when many vendors are tested.</li>
+      <li>One organization cannot share anything, so single-outage cases always test as not significant.</li>
+    </ul>
+  </div>
+
+  <!-- TRIGGER -->
+  <div class="methods-card" id="trigger">
+    <h2>4. Trigger test {{ pv(g.p) }}</h2>
+    <p class="question">{{ g.question }}</p>
+    <table class="vars-table"><thead><tr><th>Symbol</th><th>Meaning</th><th>Source</th><th>Value</th></tr></thead><tbody>
+      <tr><td>n</td><td>independent outages on trial</td><td>case_outages</td><td class="mono">{{ g.inputs.n }}</td></tr>
+      <tr><td>m</td><td>of those, preceded by a change at the same org within 72h</td><td>change_events.change_ts</td><td class="mono">{{ g.inputs.m }}</td></tr>
+      <tr><td>r</td><td>historical change-failure rate</td><td>baselines.change_failure_rate</td><td class="mono">{{ "%.3f"|format(g.inputs.r) }}</td></tr>
+      <tr><td>n·r</td><td>expected by chance</td><td>computed</td><td class="mono">{{ "%.2f"|format(g.expected) }}</td></tr>
+      <tr><td>CVE</td><td>shared CVE in changes at 2+ case orgs</td><td>cves, change_events.cve_row_id</td><td class="mono">{{ r.top_cve_code or 'none' }}</td></tr>
+    </tbody></table>
+    <div class="formula">$$p = P(X \ge m),\quad X \sim \mathrm{Binomial}(n, r) = \sum_{i=m}^{n} \binom{n}{i} r^{i} (1-r)^{n-i}$$</div>
+    <ol class="steps">{% for s in g.steps %}<li>{{ s }}</li>{% endfor %}</ol>
+    <div class="formula">$${{ calc.trigger }}$$</div>
+    <p><b>p = {{ pv(g.p) }}</b></p>
+    <p class="reading">{{ g.reading }}</p>
+    <ul class="limits">
+      <li>Change events marked Illustrative are modeled; a real watchdog would need change logs or vendor advisories.</li>
+      <li>The 72-hour window is a modeling choice; a longer window raises the background rate r too.</li>
+      <li>A preceding change shows association, not proof that the change caused the outage.</li>
+    </ul>
+  </div>
+
+  <!-- FINGERPRINT -->
+  <div class="methods-card" id="fingerprint">
+    <h2>5. Fingerprint cohesion {{ pv(f.p) }}</h2>
+    <p class="question">{{ f.question }}</p>
+    <table class="vars-table"><thead><tr><th>Symbol</th><th>Meaning</th><th>Source</th><th>Value</th></tr></thead><tbody>
+      <tr><td>C</td><td>mean pairwise cosine similarity of the case's vectors</td><td>evidence.outage_vector</td><td class="mono">{{ "%.3f"|format(f.cohesion) if f.cohesion is not none else 'n/a' }}</td></tr>
+      <tr><td>N</td><td>random library sets drawn</td><td>stats.PERMUTATION_DRAWS</td><td class="mono">{{ f.inputs.draws if f.inputs.draws is defined else '–' }}</td></tr>
+      <tr><td>null mean</td><td>mean cohesion of random sets</td><td>permutation</td><td class="mono">{{ "%.3f"|format(f.null_mean) if f.null_mean is defined else '–' }}</td></tr>
+      <tr><td>index</td><td>Relatedness Index, 100 × percentile of C in the null</td><td>permutation</td><td class="mono">{{ "%.1f"|format(f.relatedness_index) if f.relatedness_index is not none else 'n/a' }}</td></tr>
+    </tbody></table>
+    <div class="formula">$$C = \frac{1}{\binom{n}{2}} \sum_{i \lt j} \frac{v_i \cdot v_j}{\lVert v_i \rVert \lVert v_j \rVert} \qquad p = \frac{\#\{\text{null} \ge C\} + 1}{N + 1}$$</div>
+    <p class="muted">Each outage is a 24-dimension vector: {{ labels|join(' · ') }}.</p>
+    <ol class="steps">{% for s in f.steps %}<li>{{ s }}</li>{% else %}<li>A fingerprint needs at least two outages.</li>{% endfor %}</ol>
+    {% if calc.fingerprint %}<div class="formula">$${{ calc.fingerprint }}$$</div>{% endif %}
+    {% if chart %}<div class="chart-box short"><canvas id="m-fp"></canvas></div>
+      <p class="caption">Null distribution: cohesion of {{ f.inputs.draws }} random same-size sets from the library. Amber bar = where this case falls.</p>{% endif %}
+    <p><b>p = {{ pv(f.p) }}</b></p>
+    <p class="reading">{{ f.reading }}</p>
+    <ul class="limits">
+      <li>The fingerprint measures similarity of profile (size, sector, cause, time of day, change), not a causal link; it is reported but does not decide the ruling.</li>
+      <li>The library under-counts small outages and includes 150 modeled Composite background outages, which shapes the null.</li>
+      <li>Cases with fewer than 2 outages have no fingerprint.</li>
+    </ul>
+  </div>
+
+  <!-- FISHER -->
+  <div class="methods-card" id="fisher">
+    <h2>6. Combining the evidence (Fisher) {{ pv(fi.p) }}</h2>
+    <p class="question">If I combine the timing, vendor and trigger p-values, are the outages connected at all?</p>
+    <table class="vars-table"><thead><tr><th>Symbol</th><th>Meaning</th><th>Source</th><th>Value</th></tr></thead><tbody>
+      <tr><td>p_1, p_2, p_3</td><td>timing, vendor, trigger p-values</td><td>tests above</td><td class="mono">{{ t.p|pval }}, {{ v.p|pval }}, {{ g.p|pval }}</td></tr>
+      <tr><td>X</td><td>−2 Σ ln p_i</td><td>computed</td><td class="mono">{{ "%.2f"|format(fi.chi2) if fi.chi2 is not none else 'n/a' }}</td></tr>
+      <tr><td>df</td><td>2k degrees of freedom</td><td>computed</td><td class="mono">{{ fi.df }}</td></tr>
+    </tbody></table>
+    <div class="formula">$$X = -2 \sum_{i=1}^{k} \ln p_i \sim \chi^2_{2k} \qquad P(\chi^2_{2k} \ge x) = e^{-x/2} \sum_{j=0}^{k-1} \frac{(x/2)^j}{j!}$$</div>
+    <ol class="steps">{% for s in fi.steps %}<li>{{ s }}</li>{% endfor %}</ol>
+    {% if calc.fisher %}<div class="formula">$${{ calc.fisher }}$$</div>{% endif %}
+    <p><b>p = {{ pv(fi.p) }}</b></p>
+    <p class="reading">{{ fi.reading }}</p>
+    <ul class="limits">
+      <li>Fisher assumes the tests are independent; timing and trigger share information, so treat the combined p as descriptive.</li>
+      <li>It says the outages are connected somehow, not how; the verdict rule decides the kind of connection.</li>
+    </ul>
+  </div>
+
+  <!-- VERDICT -->
+  <div class="methods-card" id="verdict">
+    <h2>7. The verdict rule <span class="ruling-tag {{ r.verdict.ruling|ruling_class }}">{{ r.verdict.ruling }}</span></h2>
+    <p class="question">Given the evidence, what kind of connection (if any) is it?</p>
+    <ol class="steps">
+      <li>If p_timing ≥ α: <b>Coincidence</b> (timing is consistent with the background rate).</li>
+      <li>Else if p_shared_vendor &lt; α: <b>Common Cause</b> (a shared upstream vendor).</li>
+      <li>Else if p_trigger &lt; α: <b>Common Pressure</b> (outages followed changes more than the historical change-failure rate).</li>
+      <li>Else: <b>Unexplained Cluster</b> (not chance, no explanation yet).</li>
+    </ol>
+    <table class="vars-table"><thead><tr><th>Symbol</th><th>Meaning</th><th>Source</th><th>Value</th></tr></thead><tbody>
+      <tr><td>α</td><td>significance level (change with the α box at the top)</td><td>?alpha=</td><td class="mono">{{ alpha }}</td></tr>
+      <tr><td>p_timing</td><td>timing p</td><td>test 2</td><td class="mono">{{ t.p|pval }}</td></tr>
+      <tr><td>p_vendor</td><td>vendor p (Bonferroni)</td><td>test 3</td><td class="mono">{{ v.p|pval }}</td></tr>
+      <tr><td>p_trigger</td><td>trigger p</td><td>test 4</td><td class="mono">{{ g.p|pval }}</td></tr>
+    </tbody></table>
+    <p>With α = {{ alpha }}: ruling <b>{{ r.verdict.ruling }}</b>.
+      {% if r.verdict.significant %}Significant tests: {% for s in r.verdict.significant %}{{ s.test }} ({{ s.p|pval }}){{ ', ' if not loop.last }}{% endfor %}.{% endif %}</p>
+    <ul class="limits">
+      <li>The rule is ordered: a significant shared vendor wins over a significant trigger.</li>
+      <li>Verdicts are reopened whenever new outages or data file in; they are not final.</li>
+    </ul>
+  </div>
+
+  {% if 'weather.index' in ENDPOINTS %}
+  <div class="methods-card" id="patch-weather">
+    <h2>Patch Weather</h2>
+    <p class="question">Can the weekly flow of AI-found CVEs forecast outage risk?</p>
+    <p>The <a href="{{ url_for('weather.index') }}">Patch Weather</a> page correlates weekly CVE and KEV counts with major outages at lags of 0 to 3 weeks and fits a simple regression to forecast the next week's chance of two or more outages.</p>
+  </div>
+  {% endif %}
+
+  <!-- WHY NOT A COINCIDENCE -->
+  {% set W = week_r %}
+  {% if W %}
+  {% set wt = W.timing %}{% set wv = W.vendor %}{% set wg = W.trigger %}
+  <div class="methods-card" id="why-not-coincidence">
+    <h2>Why the Nov 2026 week is not a coincidence, and what kind of connection it is</h2>
+    <p class="question">Case: {{ W.case.title }}</p>
+    <ol class="steps">
+      <li><b>Count.</b> {{ W.n_rows }} outage rows, from {{ W.n_orgs }} organizations; {{ W.n_independent }} are independent and the rest are cascades of another outage.</li>
+      <li><b>Timing.</b> About {{ "%.2f"|format(wt.lambda) }} outages are expected in {{ wt.inputs.window_days }} days. Seeing {{ wt.inputs.k_all }} has p = {{ pv(wt.p) }} ({{ wt.p|one_in }}). Even counting only the {{ wt.inputs.k_independent }} independent outages (expected {{ "%.2f"|format(wt.lambda_independent) }}), p = {{ pv(wt.p_independent) }}. Chance is not a credible explanation.</li>
+      <li><b>No shared vendor.</b> {% if wv.top_vendor %}The most shared vendor, {{ wv.top_vendor.name }}, reaches {{ wv.top_vendor.k }} of {{ W.n_orgs }} organizations ({{ "%.1f"|format(wv.top_vendor.expected) }} expected); after Bonferroni p = {{ pv(wv.p) }}. One hidden upstream vendor does not explain it.{% else %}No dependency data to test.{% endif %}</li>
+      <li><b>Changes came first.</b> {{ wg.inputs.m }} of {{ wg.inputs.n }} independent outages were preceded by a change at that organization within 72 hours, against about {{ "%.1f"|format(wg.expected) }} expected at the historical rate r = {{ "%.3f"|format(wg.inputs.r) }}: p = {{ pv(wg.p) }}.</li>
+      {% if W.top_cve_code %}<li><b>A shared trigger.</b> {{ W.top_cve_code }}{% if wg.top_cve %} ({{ 'CISA KEV-listed' if wg.top_cve.kev_listed else 'not KEV-listed' }}{{ ', AI-discovered' if wg.top_cve.ai_discovered }}){% endif %} appears in changes at {{ wg.top_cve.orgs|length if wg.top_cve else '2+' }} of the case organizations.</li>{% endif %}
+      <li><b>Combined.</b> Fisher's method over the three tests gives p = {{ pv(W.fisher.p) }}.</li>
+      <li><b>Ruling: <span class="ruling-tag {{ W.verdict.ruling|ruling_class }}">{{ W.verdict.ruling }}</span>.</b>
+        Not chance, not one vendor{% if W.verdict.ruling == 'Common Pressure' %}, but outages that followed a wave of patches and updates{% endif %}.</li>
+    </ol>
+    <div class="formula">$${{ week_calc.timing }}$$ $${{ week_calc.trigger }}$$</div>
+    <p>Contrast: {% if bank %}the <a href="{{ url_for('court.case_detail', row_id=bank.case_id) }}">{{ bank.title }}</a> was ruled
+      <span class="ruling-tag {{ (bank.ruling or '')|ruling_class }}">{{ bank.ruling or 'not tried' }}</span>: those banks share a payment-rail vendor, a different kind of connection that one vendor's failure explains. Here nothing upstream is shared; the common thread is the pressure to patch.{% else %}a case where the orgs share one upstream vendor would be ruled Common Cause instead.{% endif %}</p>
+    <ul class="limits">
+      <li>Dependency and change data marked Illustrative are modeled, so this is a screening result, not proof of cause.</li>
+      <li>Common Pressure means association with a wave of changes; a post-incident review would be needed to confirm any single cause.</li>
+    </ul>
+  </div>
+  {% endif %}
+  {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  if (window.renderMathInElement) {
+    renderMathInElement(document.body, {delimiters: [{left: '$$', right: '$$', display: true}], throwOnError: false});
+  }
+  {% if chart %}
+  if (window.Chart && document.getElementById('m-fp')) {
+    const D = {{ chart|tojson }};
+    Chart.defaults.color = '#8d9bb8'; Chart.defaults.borderColor = '#24324f';
+    const e = D.null.edges, c = D.null.counts;
+    const hit = c.map((_, i) => D.cohesion >= e[i] && (D.cohesion < e[i + 1] || i === c.length - 1));
+    new Chart(document.getElementById('m-fp'), {type: 'bar',
+      data: {labels: c.map((_, i) => ((e[i] + e[i + 1]) / 2).toFixed(2)),
+             datasets: [{data: c, backgroundColor: hit.map(h => h ? '#f5a524' : '#64748b')}]},
+      options: {maintainAspectRatio: false, animation: false, plugins: {legend: {display: false}}}});
+  }
+  {% endif %}
+});
+</script>
+{% endblock %}

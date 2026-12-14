@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+  <h1>{{ title }}</h1>
+  <div class="card stub">
+    <p>This module is a stub. Its routes exist so links work; the page is built in Phase 1.</p>
+    {% if note %}<p class="muted">{{ note }}</p>{% endif %}
+  </div>
+{% endblock %}

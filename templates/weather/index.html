@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}Patch Weather{% endblock %}
+{% block content %}
+<h1>Patch Weather</h1>
+<p class="lead">An early-warning forecast: when the world is patching a flood of vulnerabilities, outages tend to follow. This page turns weekly CVE and CISA KEV volume into next week's outage risk.</p>
+
+{% if not ready %}
+  <div class="card"><p class="muted">Not enough weekly data yet ({{ n_weeks }} weeks loaded; at least 6 needed). Seed the <span class="mono">weekly_signals</span> table or run the NVD and CISA KEV pulls on the Live feeds page.</p></div>
+{% else %}
+
+<div class="card" style="border-color:var(--{{ band_color }});">
+  <div class="card-head"><h2>Outage risk next week</h2><span class="muted">based on the week of {{ week_now.strftime("%b %d, %Y") }}</span></div>
+  <div style="display:flex; align-items:center; gap:2rem; flex-wrap:wrap;">
+    <div style="font-size:3.4rem; font-weight:800; letter-spacing:0.02em; color:var(--{{ band_color }}); min-width:16rem;">{{ band|upper }}</div>
+    <div class="kpis" style="grid-template-columns:repeat(2,minmax(9rem,1fr)); margin:0; flex:1; min-width:20rem;">
+      <div class="kpi"><div class="label">Expected major outages</div><div class="value">{{ '%.2f'|format(w.forecast_mu) }}</div><div class="sub">Poisson mean (mu)</div></div>
+      <div class="kpi"><div class="label">P(2 or more)</div><div class="value">{{ '%.0f'|format(w.p_two_plus * 100) }}%</div><div class="sub">chance of a cluster</div></div>
+    </div>
+  </div>
+  <div class="stat-row" style="margin-top:1rem">
+    <div class="stat"><div class="k">CVEs this week</div><div class="v">{{ '{:,}'.format(cve_now) }}</div></div>
+    <div class="stat"><div class="k">KEV additions</div><div class="v">{{ kev_now }}</div></div>
+    <div class="stat"><div class="k">AI-found share</div><div class="v">{{ '%.0f'|format(ai_share * 100) }}%</div></div>
+  </div>
+  <p style="margin-top:0.9rem">{{ w.reading }}</p>
+  <ol class="steps">{% for s in w.steps %}<li class="mono">{{ s }}</li>{% endfor %}</ol>
+  <p class="caption">Why the watchdog cares: rushed patching is a leading indicator, so this warns operators before the next cluster, not after.</p>
+</div>
+
+<div class="card">
+  <div class="card-head"><h2>52 weeks of signals vs. major outages</h2>
+    <div class="legend"><span><i style="background:#60a5fa"></i> CVEs published</span> <span><i style="background:#c084fc"></i> KEV additions</span> <span><i style="background:#f5a524"></i> Major outages</span></div></div>
+  <div class="chart-box tall"><canvas id="weeklyChart"></canvas></div>
+  <p class="caption" style="margin-top:0.8rem">Why the watchdog cares: both lines climb together, so the busiest patch weeks are the ones to watch.</p>
+</div>
+
+<div class="grid grid-2">
+  <div class="card">
+    <h2>Lag correlation</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Lag (weeks)</th><th class="num">CVE r</th><th class="num">CVE p</th><th class="num">KEV r</th><th class="num">KEV p</th></tr></thead>
+        <tbody>
+        {% for c, k in lag_rows %}
+          <tr><td>{{ c.lag }}</td>
+            <td class="num mono">{{ '%.2f'|format(c.r) if c.r is not none else 'n/a' }}</td>
+            <td class="num"><span class="pval {{ c.p|pclass }}">{{ c.p|pval }}</span></td>
+            <td class="num mono">{{ '%.2f'|format(k.r) if k.r is not none else 'n/a' }}</td>
+            <td class="num"><span class="pval {{ k.p|pclass }}">{{ k.p|pval }}</span></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="caption">Lag k compares CVEs in one week with major outages k weeks later; p is a two-sided permutation test (2,000 shuffles). Why the watchdog cares: a correlation that holds at lag 1 to 3 gives lead time.</p>
+  </div>
+
+  <div class="card">
+    <h2>Regression: this week's CVEs vs. next week's outages</h2>
+    <div class="chart-box"><canvas id="scatterChart"></canvas></div>
+    <p class="formula mono">outages_next = {{ '%.3f'|format(w.fit.a) }} + {{ '%.5f'|format(w.fit.b) }} x CVEs &nbsp; (R&sup2; = {{ '%.2f'|format(w.fit.r2) if w.fit.r2 is not none else 'n/a' }}, n = {{ w.fit.n }})</p>
+    <p class="caption">Why the watchdog cares: each extra 1,000 CVEs a week adds about {{ '%.1f'|format(w.fit.b * 1000) }} expected major outages the week after.</p>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Most-patched CVE this week</h2>
+  {% if top %}
+    <div style="display:flex; align-items:baseline; gap:0.8rem; flex-wrap:wrap;">
+      <span class="mono" style="font-size:1.6rem; font-weight:750;">{{ top.cve_code }}</span>
+      {% if top.kev_listed %}<span class="badge red">CISA KEV</span>{% endif %}
+      {% if top.ai_discovered %}<span class="badge violet">AI-discovered</span>{% endif %}
+      {% if top.cvss is not none %}<span class="badge amber">CVSS {{ top.cvss }}</span>{% endif %}
+      {% if top.n_rushed %}<span class="badge amber">{{ top.n_rushed }} of {{ top.n_changes }} patches rushed</span>{% else %}<span class="badge green">no rushed patches</span>{% endif %}
+      {% if top.any_illustrative %}<span class="badge illustrative">Illustrative change data</span>{% endif %}
+    </div>
+    <p class="muted">{{ top.product or '' }} · published {{ top.published_date }} · {{ top.n_orgs }} organizations patched it in the 7 days to {{ top.now|utc }}</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Organization</th><th>Patched at</th><th class="num">Hours after disclosure</th><th>Rushed</th></tr></thead>
+      <tbody>{% for o in top.orgs %}
+        <tr><td>{{ o.org_name }}</td><td>{{ o.change_ts|utc }}</td>
+            <td class="num mono">{{ '%.0f'|format(o.hours_after) }}</td>
+            <td>{% if o.rushed %}<span class="badge amber">rushed (&lt; 72h)</span>{% else %}<span class="muted">no</span>{% endif %}</td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+  {% else %}
+    <p class="muted">No change events with a linked CVE yet.</p>
+  {% endif %}
+  <p class="caption">Why the watchdog cares: when many unrelated organizations change the same software in one week, one bad patch can hit all of them at once.</p>
+</div>
+
+<div class="card">
+  <h2>Limitations</h2>
+  <ul class="limits">
+    <li>Correlation is not causation: a high-CVE week does not make an outage happen.</li>
+    <li>CVE volume and outage counts both trend upward over the year, so part of r reflects the shared trend rather than a week-to-week link.</li>
+    <li>The weekly <span class="mono">major_outages</span> counts are <span class="badge illustrative">Illustrative</span> modeled data, not a complete public record.</li>
+    <li>The forecast assumes outage counts follow a Poisson distribution, which ignores clustering within a week.</li>
+    <li>The forecast uses only CVE volume; vendor concentration, change freezes and attacks are not in the model.</li>
+  </ul>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if ready %}
+<script>
+const D = {{ chart|tojson }};
+Chart.defaults.color = '#9aa4b2';
+Chart.defaults.borderColor = 'rgba(255,255,255,0.08)';
+new Chart(document.getElementById('weeklyChart'), {
+  data: { labels: D.weeks, datasets: [
+    { type: 'bar', label: 'CVEs published', data: D.cve, backgroundColor: 'rgba(96,165,250,0.55)', yAxisID: 'y', order: 3 },
+    { type: 'line', label: 'KEV additions', data: D.kev, borderColor: '#c084fc', backgroundColor: '#c084fc', yAxisID: 'y1', pointRadius: 0, borderWidth: 2, order: 2 },
+    { type: 'line', label: 'Major outages', data: D.outages, borderColor: '#f5a524', backgroundColor: '#f5a524', yAxisID: 'y1', pointRadius: 2, borderWidth: 3, order: 1 },
+  ]},
+  options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { display: false } },
+    scales: {
+      y: { position: 'left', title: { display: true, text: 'CVEs per week' }, beginAtZero: true },
+      y1: { position: 'right', title: { display: true, text: 'KEV adds / major outages' }, beginAtZero: true, grid: { drawOnChartArea: false } },
+      x: { ticks: { maxTicksLimit: 13 } } } }
+});
+new Chart(document.getElementById('scatterChart'), {
+  type: 'scatter',
+  data: { datasets: [
+    { label: 'Week pairs', data: D.scatter, backgroundColor: 'rgba(96,165,250,0.7)', pointRadius: 4 },
+    { type: 'line', label: 'Fitted line', data: D.line, borderColor: '#f5a524', borderWidth: 3, pointRadius: 0 },
+    { label: 'This week forecast', data: [D.now], backgroundColor: D.band_color, pointRadius: 9, pointStyle: 'rectRot' },
+  ]},
+  options: { maintainAspectRatio: false, plugins: { legend: { labels: { boxWidth: 12 } } },
+    scales: { x: { title: { display: true, text: 'CVEs this week' } },
+              y: { title: { display: true, text: 'Major outages next week' }, beginAtZero: true } } }
+});
+</script>
+{% endif %}
+{% endblock %}

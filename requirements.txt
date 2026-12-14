@@ -2,6 +2,9 @@
 Flask>=3.1,<4
 psycopg[binary]>=3.2,<4
 python-dotenv>=1.0,<2
+# OpenAI's official client for the AI clerk and verdict explanations.
+# Optional at runtime: without OPENAI_API_KEY the app uses keyword rules and templates.
+openai>=2,<3
 # gunicorn runs the app on Render. You don't need it on your laptop
 # (and it doesn't run on Windows), but it's harmless to install.
 gunicorn>=23,<24

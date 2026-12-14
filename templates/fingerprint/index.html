@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+{% block title %}Fingerprint{% endblock %}
+{% block content %}
+  <h1>Outage Fingerprint</h1>
+  <p class="pitch">Every outage gets a 24-number fingerprint (impact, duration, time of day, sector, cause,
+    whether a change came first). The <b>Relatedness Index</b> says how much more alike a set of outages
+    is than random outages drawn from the 170-outage library.</p>
+
+  <div class="card">
+    <form method="get" action="{{ url_for('fingerprint.index') }}" class="inline" style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap">
+      <label for="case">Case</label>
+      <select name="case" id="case" onchange="this.form.submit()">
+        <option value="">(custom selection below)</option>
+        {% for c in cases %}<option value="{{ c.case_id }}" {% if case and case.case_id == c.case_id %}selected{% endif %}>{{ c.title }}</option>{% endfor %}
+      </select>
+      <button type="submit" class="small">Load case</button>
+    </form>
+    <details style="margin-top:.8rem" {% if not case %}open{% endif %}>
+      <summary>Or pick outages by hand ({{ picker|length }} listed: Nov 2026 events first, then named library outages)</summary>
+      <form method="get" action="{{ url_for('fingerprint.index') }}" id="pickform">
+        <div style="columns:3 320px;column-gap:1.5rem;margin:.7rem 0;font-size:.9rem">
+          {% for p in picker %}
+            <label class="check" style="display:block;break-inside:avoid">
+              <input type="checkbox" class="pick" value="{{ p.outage_id }}" {% if p.outage_id in selected %}checked{% endif %}>
+              {{ p.org_name }} · {{ p.day.strftime('%b %d, %Y') }}
+              <span class="muted">sev {{ p.severity }}{% if p.is_historical %} · library{% endif %}</span>
+            </label>
+          {% endfor %}
+        </div>
+        <input type="hidden" name="ids" id="idsfield">
+        <button type="submit" class="small" onclick="document.getElementById('idsfield').value=[...document.querySelectorAll('.pick:checked')].map(x=>x.value).join(',')">Fingerprint selection</button>
+      </form>
+    </details>
+  </div>
+
+  {% if error %}<div class="callout warn"><b>Problem.</b> {{ error }}</div>{% endif %}
+
+  {% if not out %}
+    <div class="card"><p class="muted">Nothing to fingerprint yet. Pick a case or tick at least two outages.</p></div>
+  {% else %}
+    {% set ri = out.get('relatedness_index') %}{% set coh = out.get('cohesion') %}{% set nm = out.get('null_mean') %}{% set pv = out.get('p') %}{% set dr = out.get('draws_at_least_observed') %}
+    <div class="kpis" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+      <div class="kpi accent">
+        <div class="label">Relatedness Index (0-100)</div>
+        <div class="value" style="font-size:3rem">{{ "%.1f"|format(ri) if ri is not none else '–' }}</div>
+        {% if ri is not none %}
+        <div style="height:10px;background:var(--panel-2);border-radius:6px;overflow:hidden;margin-top:.3rem">
+          <div style="width:{{ ri }}%;height:100%;background:var(--amber)"></div></div>
+        {% endif %}
+        <div class="sub">{{ rows|length }} outages in the set</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Cohesion (mean pairwise cosine)</div>
+        <div class="value">{{ "%.3f"|format(coh) if coh is not none else '–' }}</div>
+        <div class="sub">random sets average {{ "%.3f"|format(nm) if nm is not none else '–' }}</div>
+      </div>
+      <div class="kpi">
+        <div class="label">p-value</div>
+        <div class="value"><span class="pval big {{ pv|pclass }}">{{ pv|pval }}</span></div>
+        <div class="sub">{% if pv is not none %}{{ pv|one_in }} by luck{% else %}needs at least two outages{% endif %}</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Draws</div>
+        <div class="value">{{ "{:,}".format(dr) if dr is not none else '–' }}</div>
+        <div class="sub">random sets at least as cohesive (of 10,000)</div>
+      </div>
+    </div>
+
+    {% if pv is none %}
+      <div class="callout warn"><b>A fingerprint needs at least two outages.</b> Add another outage to compare against the library.</div>
+    {% else %}
+      <div class="card">
+        <div class="card-head"><h2>Reading</h2>
+          {% if 'methods.index' in ENDPOINTS and case %}<a class="show-math" href="{{ url_for('methods.index', case=case.case_id, _anchor='fingerprint') }}">Show the math</a>{% endif %}
+        </div>
+        <p class="lead">{{ out.get('reading') }}</p>
+        {% if out.get('steps') %}<ol class="steps">{% for s in out.get('steps') %}<li>{{ s }}</li>{% endfor %}</ol>{% endif %}
+      </div>
+    {% endif %}
+
+    {% if chart %}
+    <div class="card">
+      <div class="card-head"><h2>Null distribution: what random sets of {{ rows|length }} outages look like</h2></div>
+      <p class="caption">10,000 random sets drawn from the library. The amber bar is where this set lands.</p>
+      <div class="chart-box"><canvas id="nullchart"></canvas></div>
+    </div>
+    {% endif %}
+
+    {% if sim %}
+    <div class="card">
+      <div class="card-head"><h2>Similarity heat map</h2>
+        <span class="muted">cosine similarity: <span style="color:#60a5fa">blue = opposite</span> · dark = unrelated · <span style="color:#f5a524">amber = alike</span></span></div>
+      <div class="table-wrap">
+        <table style="border-collapse:separate;border-spacing:2px;font-size:.78rem">
+          <thead><tr><th></th>{% for l in labels %}<th style="writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;height:12rem;text-align:left">{{ l }}</th>{% endfor %}</tr></thead>
+          <tbody>
+          {% for i in range(sim|length) %}
+            <tr><th class="nowrap" style="text-align:right;padding-right:.5rem">{{ labels[i] }}</th>
+              {% for j in range(sim[i]|length) %}
+                {% set v = sim[i][j] %}
+                {% set a = v|abs if v|abs <= 1 else 1 %}
+                {% if v >= 0 %}{% set bg = 'rgba(245,165,36,' ~ (0.08 + 0.92 * a) ~ ')' %}{% else %}{% set bg = 'rgba(96,165,250,' ~ (0.08 + 0.92 * a) ~ ')' %}{% endif %}
+                <td title="{{ labels[i] }} vs {{ labels[j] }}: {{ '%.2f'|format(v) }}"
+                    style="background:{{ bg }};color:{{ '#0b1220' if a > 0.55 else '#e6edf7' }};text-align:center;min-width:2.6rem;padding:.35rem .2rem;border-radius:4px">{{ '%.2f'|format(v) }}</td>
+              {% endfor %}
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="card">
+      <div class="card-head"><h2>Closest precedents</h2></div>
+      <p class="caption">Has something like this happened before? The five library outages whose fingerprint is most similar.</p>
+      <form method="get" action="{{ url_for('fingerprint.index') }}" class="inline" style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap">
+        {% if case %}<input type="hidden" name="case" value="{{ case.case_id }}">{% else %}<input type="hidden" name="ids" value="{{ ids|join(',') }}">{% endif %}
+        <label for="precedent">Outage</label>
+        <select name="precedent" id="precedent" onchange="this.form.submit()">
+          {% for r in rows %}<option value="{{ r.outage_id }}" {% if r.outage_id == precedent_id %}selected{% endif %}>{{ r.org_name }} · {{ r.start_et.strftime('%b %d, %Y') }}</option>{% endfor %}
+        </select>
+        <input type="hidden" name="named" value="0">
+        <label class="check"><input type="checkbox" name="named" value="1" {% if named_only %}checked{% endif %} onchange="this.form.submit()"> named real outages only</label>
+        <noscript><button type="submit" class="small">Go</button></noscript>
+      </form>
+      {% if precedents %}
+      <div class="table-wrap"><table>
+        <thead><tr><th>Precedent</th><th>Date</th><th>Sector</th><th>Cause</th><th>Similarity</th><th>Source</th></tr></thead>
+        <tbody>{% for p in precedents %}
+          <tr><td>{{ p.org_name }} {% if p.source_type == 'Illustrative' %}<span class="badge illustrative">Illustrative</span>{% endif %}</td>
+            <td class="nowrap">{{ p.start_et.strftime('%b %d, %Y') }}</td><td>{{ p.sector }}</td><td>{{ p.cause_category }}</td>
+            <td class="mono">{{ '%.3f'|format(p.similarity) }}</td>
+            <td>{% if p.source_url %}<a href="{{ p.source_url }}" target="_blank" rel="noopener">source</a>{% else %}<span class="muted">n/a</span>{% endif %}</td></tr>
+        {% endfor %}</tbody></table></div>
+      {% else %}<p class="muted">No precedents found.</p>{% endif %}
+    </div>
+
+    <div class="card">
+      <details>
+        <summary>How the fingerprint works (24 dimensions, why cosine similarity)</summary>
+        <p>Each outage becomes a vector of {{ labels_vec|length }} numbers:</p>
+        <p class="mono" style="line-height:1.9">{% for l in labels_vec %}<span class="badge blue">{{ l }}</span> {% endfor %}</p>
+        <p>Cosine similarity compares the <i>direction</i> of two vectors, not their length: two outages with the same
+          sector, cause and time of day look alike even if one was bigger. The cohesion of a set is the mean cosine over all
+          pairs; the Relatedness Index is the percentile of that cohesion among 10,000 random sets of the same size.</p>
+      </details>
+    </div>
+  {% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if chart %}
+<script>
+  const D = {{ chart|tojson }};
+  const labels = D.counts.map((_, i) => D.edges[i].toFixed(2) + ' to ' + D.edges[i+1].toFixed(2));
+  const obs = D.observed;
+  let hit = D.counts.findIndex((_, i) => obs >= D.edges[i] && obs < D.edges[i+1]);
+  if (hit < 0) hit = obs >= D.edges[D.edges.length-1] ? D.counts.length - 1 : 0;
+  const outside = obs > D.edges[D.edges.length-1] || obs < D.edges[0];
+  const w = (D.edges[D.edges.length-1] - D.edges[0]) / D.counts.length;
+  const obsLine = { id: 'obsLine', afterDatasetsDraw(ch) {
+    const x = ch.scales.x.getPixelForValue((obs - D.edges[0]) / w - 0.5), a = ch.chartArea, g = ch.ctx;
+    g.save(); g.strokeStyle = '#f5a524'; g.lineWidth = 3; g.setLineDash([8, 4]);
+    g.beginPath(); g.moveTo(x, a.top + 14); g.lineTo(x, a.bottom); g.stroke();
+    g.setLineDash([]); g.fillStyle = '#f5a524'; g.font = 'bold 13px sans-serif'; g.textAlign = 'center';
+    g.fillText('observed ' + obs.toFixed(3), x, a.top + 8); g.restore(); } };
+  new Chart(document.getElementById('nullchart'), {
+    plugins: [obsLine],
+    type: 'bar',
+    data: { labels, datasets: [{ label: 'random sets', data: D.counts,
+      backgroundColor: D.counts.map((_, i) => i === hit ? '#f5a524' : '#3b5b8c') }] },
+    options: { maintainAspectRatio: false,
+      plugins: { legend: { display: false },
+        title: { display: true, color: '#f5a524',
+          text: 'Observed cohesion ' + obs.toFixed(3) + (outside ? ' (beyond every random set)' : '') + ' vs null mean ' + D.null_mean.toFixed(3) } },
+      scales: { x: { ticks: { color: '#9fb0c8', maxRotation: 60 }, title: { display: true, text: 'cohesion of a random set', color: '#9fb0c8' } },
+                y: { ticks: { color: '#9fb0c8' }, title: { display: true, text: 'number of random sets', color: '#9fb0c8' } } } }
+  });
+</script>
+{% endif %}
+{% endblock %}
