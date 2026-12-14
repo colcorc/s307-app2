@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Home{% endblock %}
+{% block content %}
+  <h1>Items</h1>
+  <p>Replace this page with your own front end once you have your own schema.</p>
+  {% if items %}
+    <table>
+      <thead>
+        <tr><th>Name</th><th>Category</th><th class="num">Price</th><th class="num">Qty</th></tr>
+      </thead>
+      <tbody>
+        {% for item in items %}
+          <tr>
+            <td>{{ item.name }}</td>
+            <td>{{ item.category }}</td>
+            <td class="num">${{ "%.2f"|format(item.price) }}</td>
+            <td class="num">{{ item.quantity }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No items yet. <a href="{{ url_for('add_item') }}">Add one</a>, or run seed.sql in Supabase.</p>
+  {% endif %}
+{% endblock %}

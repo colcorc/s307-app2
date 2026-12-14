@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Reports{% endblock %}
+{% block content %}
+  <h1>Reports</h1>
+  <p>Replace these with your own analytical queries once you have your own data.</p>
+
+  <p>Total items: {{ summary.total_items }}<br>
+     Total inventory value: ${{ "{:,.2f}".format(summary.inventory_value) }}</p>
+
+  <h2>Inventory by category</h2>
+  {% if by_category %}
+    <table>
+      <thead>
+        <tr><th>Category</th><th class="num">Items</th><th class="num">Units</th>
+            <th class="num">Avg price</th><th class="num">Value</th></tr>
+      </thead>
+      <tbody>
+        {% for row in by_category %}
+          <tr>
+            <td>{{ row.category }}</td>
+            <td class="num">{{ row.item_count }}</td>
+            <td class="num">{{ row.units_in_stock }}</td>
+            <td class="num">${{ "%.2f"|format(row.avg_price) }}</td>
+            <td class="num">${{ "{:,.2f}".format(row.inventory_value) }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No data yet.</p>
+  {% endif %}
+
+  <h2>Out of stock</h2>
+  <ul>
+    {% for row in out_of_stock %}
+      <li>{{ row.name }} ({{ row.category }})</li>
+    {% else %}
+      <li>Nothing is out of stock.</li>
+    {% endfor %}
+  </ul>
+{% endblock %}

@@ -1,0 +1,19 @@
+# Render Blueprint: lets Render create the web service from this file.
+# In Render: + New > Blueprint > pick this repo > fill in DATABASE_URL > Apply.
+# Same settings as the S307 Hosting Guide (Part 2A), so the manual
+# "+ New > Web Service" route works too if you prefer it.
+services:
+  - type: web
+    name: s307-app2           # becomes part of your web address; change if taken
+    runtime: python
+    region: virginia          # US East, closest to Supabase
+    plan: free                # free sleeps after 15 quiet minutes; "starter" is $7/month, always on
+    branch: main
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        sync: false           # Render asks you to paste it (your Session pooler string)
+      - key: SECRET_KEY
+        generateValue: true   # Render makes a random one for you
